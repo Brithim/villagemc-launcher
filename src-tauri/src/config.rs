@@ -12,6 +12,7 @@ pub const MANIFEST_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/manifes
 
 pub const BASE_PROFILE_ID: &str = "villagemc-cozy-26-3";
 pub const DEFAULT_MC_VERSION: &str = "26.3";
+pub const DEFAULT_MS_CLIENT_ID: &str = "77155180-1609-476b-b461-7567b6a5159c";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -30,7 +31,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         let bundled_client_id = option_env!("VILLAGEMC_MS_CLIENT_ID")
-            .unwrap_or("")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_MS_CLIENT_ID)
             .to_string();
         Self {
             ram_mb: 6144,
@@ -105,9 +107,10 @@ impl LauncherPaths {
         if let Ok(raw) = fs::read_to_string(&self.config_file) {
             if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
                 if parsed.ms_client_id.trim().is_empty() {
-                    if let Some(bundled) = option_env!("VILLAGEMC_MS_CLIENT_ID") {
-                        parsed.ms_client_id = bundled.to_string();
-                    }
+                    parsed.ms_client_id = option_env!("VILLAGEMC_MS_CLIENT_ID")
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(DEFAULT_MS_CLIENT_ID)
+                        .to_string();
                 }
                 return parsed;
             }
