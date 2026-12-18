@@ -1,0 +1,30 @@
+{
+  "network_name": "VillageMC",
+  "server_address": "play.villagemc.xyz",
+  "web_panel_url": "https://maps.villagemc.xyz",
+  "bluemap_smp_url": "https://maps.villagemc.xyz/bluemap-smp/",
+  "bluemap_hub_url": "https://maps.villagemc.xyz/bluemap/",
+  "resource_packs_url": "https://packs.villagemc.xyz",
+  "default_profile": {
+    "id": "villagemc-cozy-26-3",
+    "name": "VillageMC Cozy (26.3)",
+    "minecraft_version": "26.3",
+    "loader": "fabric",
+    "java_major": 25,
+    "recommended_ram_mb": 6144,
+    "quick_play_server": "play.villagemc.xyz"
+  },
+  "planned_server_endpoints": {
+    "status": "https://maps.villagemc.xyz/launcher/status",
+    "manifest": "https://maps.villagemc.xyz/launcher/manifest"
+  },
+  "theme": {
+    "name": "Cozy Midnight Glass",
+    "bg": "#0b0f17",
+    "card": "#141c2b",
+    "cherry": "#f472b6",
+    "emerald": "#34d399",
+    "sky": "#38bdf8",
+    "amber": "#fbbf24"
+  }
+}
