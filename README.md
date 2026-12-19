@@ -1,42 +1,38 @@
-# 🌸 VillageMC Custom Launcher
+# VillageMC Launcher
 
-A lightweight, cross-platform (**Windows 10/11 + Linux**) desktop Minecraft launcher built with **Tauri v2 (Rust)** + **React / TypeScript / Tailwind CSS** specifically for the **VillageMC** network (`play.villagemc.xyz`).
+Desktop Minecraft: Java Edition launcher built for the VillageMC server (`play.villagemc.xyz`). Written with Tauri v2 (Rust) and React/TypeScript for Windows and Linux.
 
-## Features
-- **Curated VillageMC Base Profile (`26.3` + Fabric + Iris):** Pre-configured with Sodium, Lithium, FerriteCore, Entity Culling, Iris Shaders, auto-managed **Adoptium Temurin Java 25**, and 1-click `--quickPlayMultiplayer play.villagemc.xyz` auto-join.
-- **Custom Profiles:** Clone from the VillageMC Base profile or start fresh to install your own **Modrinth** mods or import local `.jar` files / folders without ever polluting the Base profile.
-- **Modpack Loader:** Browse & install **Modrinth modpacks**, import local **`.mrpack`** archives, or import **CurseForge `.zip`** modpacks across Fabric, NeoForge, and Forge.
-- **Official Microsoft Login:** Device Code OAuth2 → Xbox Live → XSTS → Minecraft Services, stored securely in the OS keychain (`keyring`).
-- **Live Server Status & Links:** Polls `https://maps.villagemc.xyz/launcher/status` with automatic fallback to direct Minecraft Server List Ping (SLP) on `play.villagemc.xyz`, plus quick links to **BlueMap 3D** and the **Web Control Panel**.
-- **Cozy Midnight Glass UI & Auto-Updates:** Frosted slate + cherry blossom theme with GitHub Releases CI/CD and Tauri in-app updater.
+## What it does
+- **Base VillageMC Profile:** Ships with a locked Fabric `26.3` profile pre-configured with client-side performance mods (Sodium, Lithium, FerriteCore, Entity Culling) and Iris Shaders, plus automatic Adoptium Temurin Java 25 downloads and `--quickPlayMultiplayer play.villagemc.xyz` launch support.
+- **Custom Profiles & Modpacks:** Create separate profiles (either fresh or copied from the base profile) to add your own Modrinth mods or local `.jar` files without touching the base setup. Also supports importing Modrinth (`.mrpack`) and CurseForge (`.zip`) modpacks.
+- **Microsoft Account Login:** Authenticates through Microsoft Device Code OAuth2, Xbox Live, XSTS, and Minecraft Services, caching session tokens in the OS keychain.
+- **Server Status & Mod Sync:** Checks `play.villagemc.xyz` (and the VillageMC status endpoint) to show who is online, and lets players sync the base mod list in one click.
 
-## Local Development
+## Download
+Grab the latest Windows (`.exe` / `.msi`) or Linux (`.deb` / `.AppImage` / `.rpm`) build from the [Releases](https://github.com/Brithim/villagemc-launcher/releases) page.
 
-### 1. System Prerequisites (Linux — Debian / Ubuntu)
-Tauri v2 requires WebKitGTK and GTK development headers on Linux:
-```bash
-sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
-```
+## Building from source
 
-### 2. Run in Dev Mode
+### Prerequisites
+- Rust (stable)
+- Node.js 22+
+- On Debian/Ubuntu Linux, install the WebKitGTK/GTK dev packages required by Tauri v2:
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+  ```
+
+### Run locally
 ```bash
 npm install
 npm run tauri dev
 ```
-Or preview the frontend UI in a browser without Tauri:
+
+### Build release bundles
 ```bash
-npm run dev
+npm run tauri build
 ```
 
-## Microsoft Login Setup (2 Minutes, Free)
-Because VillageMC enforces `online-mode = true`, sign-in uses Microsoft's public Device Code OAuth2 flow (no client secret needed):
-1. Open [Azure Portal → App Registrations](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) and click **New registration**.
-2. Choose **Accounts in any organizational directory and personal Microsoft accounts**.
-3. Under **Authentication → Advanced settings**, enable **Allow public client flows**.
-4. Copy the **Application (client) ID** and either:
-   - Paste it into **Settings → Authentication** inside the launcher, or
-   - Add it as the `VILLAGEMC_MS_CLIENT_ID` GitHub Actions secret to bake it into Windows/Linux release builds.
-
-## Building & Releasing (Windows + Linux)
-Push a version tag (e.g. `v0.1.0`) to trigger [.github/workflows/release.yml](./.github/workflows/release.yml), which builds Windows (`.msi`/`.exe`) and Linux (`.AppImage`/`.deb`) installers plus `latest.json` for in-app auto-updates.
+## Notes
+- Requires a valid Microsoft account with Minecraft: Java Edition ownership (`online-mode=true`).
+- Game instances, libraries, assets, and managed Java runtimes are stored in the platform app data folder (`%APPDATA%/villagemc-launcher` on Windows, `~/.local/share/villagemc-launcher` on Linux).
