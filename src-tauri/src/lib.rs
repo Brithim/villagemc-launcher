@@ -262,6 +262,23 @@ async fn apply_mod_updates(
 }
 
 #[tauri::command]
+async fn launch_via_official_launcher(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<String, String> {
+    let settings = state.paths.load_settings();
+    minecraft::sync_and_open_official_launcher(
+        app,
+        state.http.clone(),
+        state.paths.clone(),
+        settings,
+        profile_id,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -319,6 +336,7 @@ pub fn run() {
             import_modpack_archive,
             check_mod_updates,
             apply_mod_updates,
+            launch_via_official_launcher,
             launch_game,
         ])
         .run(tauri::generate_context!())

@@ -35,6 +35,8 @@ interface PlayPageProps {
   progress: ProgressEvent | null;
   launching: boolean;
   onLaunch: () => void;
+  onLaunchViaOfficial: () => void;
+  handoffLoading: boolean;
   onSyncBase: () => void;
   syncing: boolean;
 }
@@ -51,6 +53,8 @@ export const PlayPage: React.FC<PlayPageProps> = ({
   progress,
   launching,
   onLaunch,
+  onLaunchViaOfficial,
+  handoffLoading,
   onSyncBase,
   syncing,
 }) => {
@@ -198,7 +202,7 @@ export const PlayPage: React.FC<PlayPageProps> = ({
           <div className="flex flex-col gap-3 min-w-[230px]">
             <button
               onClick={onLaunch}
-              disabled={launching}
+              disabled={launching || handoffLoading}
               className="group relative flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-gradient-to-r from-cherry to-pink-400 text-slate-950 font-extrabold text-base shadow-cherry hover:brightness-110 active:scale-[0.99] transition disabled:opacity-60"
             >
               {launching ? (
@@ -209,9 +213,27 @@ export const PlayPage: React.FC<PlayPageProps> = ({
               <span>{launching ? "Launching..." : "Play VillageMC"}</span>
             </button>
 
+            <button
+              onClick={onLaunchViaOfficial}
+              disabled={launching || handoffLoading}
+              title="Syncs this profile, Fabric loader, mods & shaders into the Official Minecraft Launcher and opens it"
+              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald/15 hover:bg-emerald/25 border border-emerald/35 text-emerald text-xs font-bold transition disabled:opacity-60"
+            >
+              {handoffLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ExternalLink className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {handoffLoading
+                  ? "Syncing to Official Launcher..."
+                  : "Play via Official MC Launcher"}
+              </span>
+            </button>
+
             {!account && (
-              <p className="text-[11px] text-amber text-center">
-                Sign in with Microsoft in the sidebar before launching.
+              <p className="text-[11px] text-slate-400 text-center">
+                Use <span className="text-emerald font-semibold">Official MC Launcher</span> now while Mojang reviews direct login.
               </p>
             )}
 

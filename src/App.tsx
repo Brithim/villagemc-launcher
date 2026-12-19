@@ -37,6 +37,7 @@ export const App: React.FC = () => {
 
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [launching, setLaunching] = useState(false);
+  const [handoffLoading, setHandoffLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
@@ -133,6 +134,20 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleLaunchViaOfficial = async () => {
+    if (!activeProfile) return;
+    setHandoffLoading(true);
+    try {
+      const msg = await api.launchViaOfficialLauncher(activeProfile.id);
+      notify(msg, "success");
+    } catch (err) {
+      notify(String(err), "error");
+    } finally {
+      setHandoffLoading(false);
+      window.setTimeout(() => setProgress(null), 2500);
+    }
+  };
+
   const handleSyncBase = async () => {
     setSyncing(true);
     try {
@@ -182,6 +197,8 @@ export const App: React.FC = () => {
             progress={progress}
             launching={launching}
             onLaunch={handleLaunch}
+            onLaunchViaOfficial={handleLaunchViaOfficial}
+            handoffLoading={handoffLoading}
             onSyncBase={handleSyncBase}
             syncing={syncing}
           />

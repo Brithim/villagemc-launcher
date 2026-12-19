@@ -209,6 +209,9 @@ export const api = {
     updates: ModUpdateCandidate[]
   ): Promise<number> => invoke("apply_mod_updates", { profileId, updates }),
 
+  launchViaOfficialLauncher: (profileId: string): Promise<string> =>
+    invoke("launch_via_official_launcher", { profileId }),
+
   launchGame: (profileId: string): Promise<void> =>
     invoke("launch_game", { profileId }),
 

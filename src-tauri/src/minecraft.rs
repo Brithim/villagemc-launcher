@@ -603,6 +603,238 @@ pub async fn launch_profile(
     Ok(())
 }
 
+fn resolve_official_minecraft_dir() -> Result<PathBuf, String> {
+    if cfg!(windows) {
+        let appdata = std::env::var("APPDATA")
+            .map_err(|_| "Could not locate %APPDATA% directory on Windows.".to_string())?;
+        Ok(PathBuf::from(appdata).join(".minecraft"))
+    } else if cfg!(target_os = "macos") {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Could not locate HOME directory.".to_string())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("minecraft"))
+    } else {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Could not locate HOME directory.".to_string())?;
+        Ok(PathBuf::from(home).join(".minecraft"))
+    }
+}
+
+pub async fn sync_and_open_official_launcher(
+    app: AppHandle,
+    client: Client,
+    paths: LauncherPaths,
+    settings: AppSettings,
+    profile_id: String,
+) -> Result<String, String> {
+    let profile: Profile = load_profile(&paths, &profile_id)?;
+    let instance_dir = paths.instance_dir(&profile.id);
+    ensure_instance_subdirs(&instance_dir)?;
+
+    let mc_dir = resolve_official_minecraft_dir()?;
+    fs::create_dir_all(&mc_dir)
+        .map_err(|e| format!("Failed to access official .minecraft folder: {e}"))?;
+
+    emit_progress(
+        &app,
+        "handoff",
+        format!("Preparing '{}' for Official Minecraft Launcher...", profile.name),
+        25,
+    );
+
+    let version_id = match profile.loader {
+        ModLoader::Fabric => {
+            let loader_ver = match &profile.loader_version {
+                Some(v) if !v.is_empty() => v.clone(),
+                _ => {
+                    let list_url = format!(
+                        "{FABRIC_META_URL}/versions/loader/{}",
+                        profile.minecraft_version
+                    );
+                    let list: Vec<FabricLoaderListItem> = client
+                        .get(&list_url)
+                        .send()
+                        .await
+                        .map_err(|e| format!("Failed to reach Fabric Meta API: {e}"))?
+                        .json()
+                        .await
+                        .map_err(|e| format!("Invalid Fabric loader list: {e}"))?;
+                    list.iter()
+                        .find(|i| i.loader.stable)
+                        .or_else(|| list.first())
+                        .map(|i| i.loader.version.clone())
+                        .ok_or_else(|| {
+                            format!(
+                                "No Fabric loader found for Minecraft {}.",
+                                profile.minecraft_version
+                            )
+                        })?
+                }
+            };
+
+            emit_progress(
+                &app,
+                "handoff",
+                format!(
+                    "Installing Fabric {loader_ver} ({}) into .minecraft...",
+                    profile.minecraft_version
+                ),
+                55,
+            );
+
+            let profile_url = format!(
+                "{FABRIC_META_URL}/versions/loader/{}/{}/profile/json",
+                profile.minecraft_version, loader_ver
+            );
+            let raw_json = client
+                .get(&profile_url)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to fetch Fabric profile JSON: {e}"))?
+                .text()
+                .await
+                .map_err(|e| format!("Failed to read Fabric profile JSON: {e}"))?;
+
+            let parsed: serde_json::Value = serde_json::from_str(&raw_json)
+                .map_err(|e| format!("Invalid Fabric profile JSON: {e}"))?;
+            let id = parsed["id"]
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("fabric-loader-{loader_ver}-{}", profile.minecraft_version));
+
+            let ver_dir = mc_dir.join("versions").join(&id);
+            fs::create_dir_all(&ver_dir)
+                .map_err(|e| format!("Failed to create version folder in .minecraft: {e}"))?;
+            write_atomic(&ver_dir.join(format!("{id}.json")), raw_json.as_bytes())?;
+            id
+        }
+        _ => profile.minecraft_version.clone(),
+    };
+
+    emit_progress(
+        &app,
+        "handoff",
+        "Registering installation in Official Minecraft Launcher...",
+        80,
+    );
+
+    let profiles_file = mc_dir.join("launcher_profiles.json");
+    let mut root: serde_json::Value = if profiles_file.exists() {
+        let raw = fs::read_to_string(&profiles_file).unwrap_or_default();
+        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "profiles": {}, "version": 3 }))
+    } else {
+        serde_json::json!({ "profiles": {}, "version": 3 })
+    };
+
+    if !root["profiles"].is_object() {
+        root["profiles"] = serde_json::json!({});
+    }
+
+    let ram_mb = profile.ram_mb.unwrap_or(settings.ram_mb);
+    let java_args = if settings.use_zgc {
+        format!("-Xmx{ram_mb}M -XX:+UseZGC")
+    } else {
+        format!("-Xmx{ram_mb}M")
+    };
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let entry_key = format!("villagemc-{}", profile.id);
+    root["profiles"][&entry_key] = serde_json::json!({
+        "name": profile.name,
+        "type": "custom",
+        "created": now_iso,
+        "lastUsed": now_iso,
+        "icon": "Furnace",
+        "lastVersionId": version_id,
+        "gameDir": instance_dir.to_string_lossy().to_string(),
+        "javaArgs": java_args,
+        "resolution": {
+            "width": settings.width,
+            "height": settings.height
+        }
+    });
+
+    let serialized = serde_json::to_string_pretty(&root)
+        .map_err(|e| format!("Failed to serialize launcher_profiles.json: {e}"))?;
+    write_atomic(&profiles_file, serialized.as_bytes())?;
+
+    emit_progress(
+        &app,
+        "handoff",
+        "Opening Official Minecraft Launcher...",
+        95,
+    );
+
+    let launched = spawn_official_minecraft_launcher();
+    emit_progress(
+        &app,
+        "handoff",
+        format!(
+            "Synced '{}' to Official Minecraft Launcher!",
+            profile.name
+        ),
+        100,
+    );
+
+    if launched {
+        Ok(format!(
+            "Synced '{}' (with all mods & shaders) into Official Minecraft Launcher and opened it! Select '{}' and hit Play.",
+            profile.name, profile.name
+        ))
+    } else {
+        Ok(format!(
+            "Synced '{}' into .minecraft/launcher_profiles.json! Open the Official Minecraft Launcher, select '{}', and hit Play.",
+            profile.name, profile.name
+        ))
+    }
+}
+
+fn spawn_official_minecraft_launcher() -> bool {
+    #[cfg(windows)]
+    {
+        // Try modern Windows 10/11 Microsoft Store Minecraft Launcher first
+        if std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "start",
+                "",
+                "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft",
+            ])
+            .spawn()
+            .is_ok()
+        {
+            return true;
+        }
+        // Fallback to legacy Win32 installer location
+        for candidate in [
+            r"C:\Program Files (x86)\Minecraft Launcher\MinecraftLauncher.exe",
+            r"C:\Program Files\Minecraft Launcher\MinecraftLauncher.exe",
+        ] {
+            if Path::new(candidate).exists() && std::process::Command::new(candidate).spawn().is_ok()
+            {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        if std::process::Command::new("minecraft-launcher").spawn().is_ok() {
+            return true;
+        }
+        if std::process::Command::new("flatpak")
+            .args(["run", "com.mojang.Minecraft"])
+            .spawn()
+            .is_ok()
+        {
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
