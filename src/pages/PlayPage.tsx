@@ -36,6 +36,7 @@ interface PlayPageProps {
   launching: boolean;
   onLaunch: () => void;
   onLaunchViaOfficial: () => void;
+  onLaunchViaPrism: () => void;
   handoffLoading: boolean;
   onSyncBase: () => void;
   syncing: boolean;
@@ -54,6 +55,7 @@ export const PlayPage: React.FC<PlayPageProps> = ({
   launching,
   onLaunch,
   onLaunchViaOfficial,
+  onLaunchViaPrism,
   handoffLoading,
   onSyncBase,
   syncing,
@@ -213,27 +215,40 @@ export const PlayPage: React.FC<PlayPageProps> = ({
               <span>{launching ? "Launching..." : "Play VillageMC"}</span>
             </button>
 
-            <button
-              onClick={onLaunchViaOfficial}
-              disabled={launching || handoffLoading}
-              title="Syncs this profile, Fabric loader, mods & shaders into the Official Minecraft Launcher and opens it"
-              className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald/15 hover:bg-emerald/25 border border-emerald/35 text-emerald text-xs font-bold transition disabled:opacity-60"
-            >
-              {handoffLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <ExternalLink className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {handoffLoading
-                  ? "Syncing to Official Launcher..."
-                  : "Play via Official MC Launcher"}
-              </span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={onLaunchViaPrism}
+                disabled={launching || handoffLoading}
+                title="Syncs mods, shaders & auto-join into Prism Launcher and launches directly"
+                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-sky/15 hover:bg-sky/25 border border-sky/35 text-sky text-xs font-bold transition disabled:opacity-60"
+              >
+                {handoffLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ExternalLink className="w-3.5 h-3.5" />
+                )}
+                <span>Prism</span>
+              </button>
+
+              <button
+                onClick={onLaunchViaOfficial}
+                disabled={launching || handoffLoading}
+                title="Syncs this profile, Fabric loader, mods & shaders into the Official Minecraft Launcher"
+                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald/15 hover:bg-emerald/25 border border-emerald/35 text-emerald text-xs font-bold transition disabled:opacity-60"
+              >
+                {handoffLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ExternalLink className="w-3.5 h-3.5" />
+                )}
+                <span>Official MC</span>
+              </button>
+            </div>
 
             {!account && (
               <p className="text-[11px] text-slate-400 text-center">
-                Use <span className="text-emerald font-semibold">Official MC Launcher</span> now while Mojang reviews direct login.
+                Launch via <span className="text-sky font-semibold">Prism</span> or{" "}
+                <span className="text-emerald font-semibold">Official MC</span> while Mojang reviews direct login.
               </p>
             )}
 

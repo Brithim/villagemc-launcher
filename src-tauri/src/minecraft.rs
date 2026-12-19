@@ -835,6 +835,248 @@ fn spawn_official_minecraft_launcher() -> bool {
     }
 }
 
+fn resolve_prism_data_dir() -> Result<PathBuf, String> {
+    if cfg!(windows) {
+        let appdata = std::env::var("APPDATA")
+            .map_err(|_| "Could not locate %APPDATA% on Windows.".to_string())?;
+        Ok(PathBuf::from(appdata).join("PrismLauncher"))
+    } else if cfg!(target_os = "macos") {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Could not locate HOME directory.".to_string())?;
+        Ok(PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("PrismLauncher"))
+    } else {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Could not locate HOME directory.".to_string())?;
+        let flatpak = PathBuf::from(&home)
+            .join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
+        if flatpak.exists() {
+            return Ok(flatpak);
+        }
+        Ok(PathBuf::from(home).join(".local/share/PrismLauncher"))
+    }
+}
+
+pub async fn sync_and_open_prism_launcher(
+    app: AppHandle,
+    client: Client,
+    paths: LauncherPaths,
+    settings: AppSettings,
+    profile_id: String,
+) -> Result<String, String> {
+    let profile: Profile = load_profile(&paths, &profile_id)?;
+    let source_dir = paths.instance_dir(&profile.id);
+    ensure_instance_subdirs(&source_dir)?;
+
+    let prism_dir = resolve_prism_data_dir()?;
+    let instances_dir = prism_dir.join("instances");
+    fs::create_dir_all(&instances_dir)
+        .map_err(|e| format!("Failed to access PrismLauncher instances folder: {e}"))?;
+
+    emit_progress(
+        &app,
+        "prism",
+        format!("Preparing '{}' for Prism Launcher...", profile.name),
+        20,
+    );
+
+    // Resolve Fabric loader version if needed
+    let mut components: Vec<serde_json::Value> = vec![serde_json::json!({
+        "cachedName": "Minecraft",
+        "important": true,
+        "uid": "net.minecraft",
+        "version": profile.minecraft_version
+    })];
+
+    if profile.loader == ModLoader::Fabric {
+        let loader_ver = match &profile.loader_version {
+            Some(v) if !v.is_empty() => v.clone(),
+            _ => {
+                let list_url = format!(
+                    "{FABRIC_META_URL}/versions/loader/{}",
+                    profile.minecraft_version
+                );
+                let list: Vec<FabricLoaderListItem> = client
+                    .get(&list_url)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Failed to reach Fabric Meta API: {e}"))?
+                    .json()
+                    .await
+                    .map_err(|e| format!("Invalid Fabric loader list: {e}"))?;
+                list.iter()
+                    .find(|i| i.loader.stable)
+                    .or_else(|| list.first())
+                    .map(|i| i.loader.version.clone())
+                    .ok_or_else(|| {
+                        format!(
+                            "No Fabric loader found for Minecraft {}.",
+                            profile.minecraft_version
+                        )
+                    })?
+            }
+        };
+
+        components.push(serde_json::json!({
+            "cachedName": "Fabric Loader",
+            "uid": "net.fabricmc.fabric-loader",
+            "version": loader_ver
+        }));
+    }
+
+    let safe_folder: String = profile
+        .id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let prism_inst_dir = instances_dir.join(&safe_folder);
+    let prism_mc_dir = prism_inst_dir.join(".minecraft");
+    ensure_instance_subdirs(&prism_mc_dir)?;
+
+    emit_progress(
+        &app,
+        "prism",
+        "Syncing mods, shaders & resource packs into Prism instance...",
+        55,
+    );
+
+    for folder in ["mods", "shaderpacks", "resourcepacks"] {
+        let src = source_dir.join(folder);
+        let dst = prism_mc_dir.join(folder);
+        if profile.is_base && folder == "mods" && dst.exists() {
+            let _ = fs::remove_dir_all(&dst);
+        }
+        let _ = crate::profiles::copy_dir_recursive(&src, &dst);
+    }
+
+    let ram_mb = profile.ram_mb.unwrap_or(settings.ram_mb);
+    let join_addr = profile
+        .quick_play_server
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            if profile.is_base && !settings.auto_join_server.trim().is_empty() {
+                Some(settings.auto_join_server.clone())
+            } else {
+                None
+            }
+        });
+
+    let mut cfg = format!(
+        "[General]\n\
+         ConfigVersion=1.2\n\
+         InstanceType=OneSix\n\
+         name={}\n\
+         OverrideMemory=true\n\
+         MinMemAlloc={}\n\
+         MaxMemAlloc={}\n\
+         OverrideJavaArgs={}\n\
+         JvmArgs={}\n",
+        profile.name,
+        (ram_mb / 2).max(1024),
+        ram_mb,
+        if settings.use_zgc { "true" } else { "false" },
+        if settings.use_zgc { "-XX:+UseZGC" } else { "" }
+    );
+
+    if let Some(addr) = &join_addr {
+        cfg.push_str(&format!(
+            "JoinServerOnLaunch=true\nJoinServerOnLaunchAddress={addr}\n"
+        ));
+    }
+
+    write_atomic(&prism_inst_dir.join("instance.cfg"), cfg.as_bytes())?;
+
+    let mmc_pack = serde_json::json!({
+        "components": components,
+        "formatVersion": 1
+    });
+    let mmc_bytes = serde_json::to_vec_pretty(&mmc_pack)
+        .map_err(|e| format!("Failed to serialize mmc-pack.json: {e}"))?;
+    write_atomic(&prism_inst_dir.join("mmc-pack.json"), &mmc_bytes)?;
+
+    emit_progress(
+        &app,
+        "prism",
+        format!("Launching '{}' via Prism Launcher...", profile.name),
+        90,
+    );
+
+    let launched = spawn_prism_launcher(&safe_folder);
+    emit_progress(
+        &app,
+        "prism",
+        format!("Synced '{}' to Prism Launcher!", profile.name),
+        100,
+    );
+
+    if launched {
+        Ok(format!(
+            "Synced '{}' (mods, shaders & auto-join) and launched Prism Launcher!",
+            profile.name
+        ))
+    } else {
+        Ok(format!(
+            "Synced '{}' into Prism Launcher's instances folder! Open Prism Launcher and launch '{}'.",
+            profile.name, profile.name
+        ))
+    }
+}
+
+fn spawn_prism_launcher(instance_id: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"C:\Program Files\PrismLauncher\prismlauncher.exe"),
+            PathBuf::from(r"C:\Program Files (x86)\PrismLauncher\prismlauncher.exe"),
+        ];
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.insert(
+                0,
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("PrismLauncher")
+                    .join("prismlauncher.exe"),
+            );
+        }
+        for exe in candidates {
+            if exe.exists()
+                && std::process::Command::new(&exe)
+                    .args(["--launch", instance_id])
+                    .spawn()
+                    .is_ok()
+            {
+                return true;
+            }
+        }
+        std::process::Command::new("prismlauncher")
+            .args(["--launch", instance_id])
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        if std::process::Command::new("prismlauncher")
+            .args(["--launch", instance_id])
+            .spawn()
+            .is_ok()
+        {
+            return true;
+        }
+        std::process::Command::new("flatpak")
+            .args([
+                "run",
+                "org.prismlauncher.PrismLauncher",
+                "--launch",
+                instance_id,
+            ])
+            .spawn()
+            .is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

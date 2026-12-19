@@ -148,6 +148,20 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleLaunchViaPrism = async () => {
+    if (!activeProfile) return;
+    setHandoffLoading(true);
+    try {
+      const msg = await api.launchViaPrismLauncher(activeProfile.id);
+      notify(msg, "success");
+    } catch (err) {
+      notify(String(err), "error");
+    } finally {
+      setHandoffLoading(false);
+      window.setTimeout(() => setProgress(null), 2500);
+    }
+  };
+
   const handleSyncBase = async () => {
     setSyncing(true);
     try {
@@ -198,6 +212,7 @@ export const App: React.FC = () => {
             launching={launching}
             onLaunch={handleLaunch}
             onLaunchViaOfficial={handleLaunchViaOfficial}
+            onLaunchViaPrism={handleLaunchViaPrism}
             handoffLoading={handoffLoading}
             onSyncBase={handleSyncBase}
             syncing={syncing}

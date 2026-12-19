@@ -212,6 +212,9 @@ export const api = {
   launchViaOfficialLauncher: (profileId: string): Promise<string> =>
     invoke("launch_via_official_launcher", { profileId }),
 
+  launchViaPrismLauncher: (profileId: string): Promise<string> =>
+    invoke("launch_via_prism_launcher", { profileId }),
+
   launchGame: (profileId: string): Promise<void> =>
     invoke("launch_game", { profileId }),
 
