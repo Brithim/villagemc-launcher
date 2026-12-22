@@ -138,6 +138,9 @@ export const api = {
   getInstancePath: (profileId: string): Promise<string> =>
     invoke("get_instance_path", { profileId }),
 
+  openInstanceFolder: (profileId: string): Promise<void> =>
+    invoke("open_instance_folder", { profileId }),
+
   listInstalledContent: (
     profileId: string,
     category: string

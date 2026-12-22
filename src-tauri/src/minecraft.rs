@@ -85,6 +85,7 @@ struct LibraryRule {
 #[derive(Debug, Deserialize)]
 struct OsRule {
     name: Option<String>,
+    arch: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +142,42 @@ fn current_mojang_os() -> &'static str {
     }
 }
 
+fn current_mojang_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else {
+        "x64"
+    }
+}
+
+fn arch_matches(rule_arch: &str) -> bool {
+    let cur = current_mojang_arch();
+    match rule_arch.to_ascii_lowercase().as_str() {
+        "x86_64" | "amd64" | "x64" => cur == "x64",
+        "aarch64" | "arm64" => cur == "arm64",
+        "x86" | "i386" | "i686" => cur == "x86",
+        other => other == cur,
+    }
+}
+
+fn library_name_matches_arch(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let cur = current_mojang_arch();
+    if lower.contains("natives-") {
+        let is_arm = lower.contains("arm64") || lower.contains("aarch64");
+        let is_x86 = lower.ends_with("-x86") || lower.contains("-x86:");
+        if cur == "x64" && (is_arm || is_x86) {
+            return false;
+        }
+        if cur == "arm64" && !is_arm {
+            return false;
+        }
+    }
+    true
+}
+
 fn rules_allow_current_os(rules: &Option<Vec<LibraryRule>>) -> bool {
     let Some(rules) = rules else {
         return true;
@@ -150,7 +187,11 @@ fn rules_allow_current_os(rules: &Option<Vec<LibraryRule>>) -> bool {
     for rule in rules {
         let matches = match &rule.os {
             None => true,
-            Some(o) => o.name.as_deref().map(|n| n == os_name).unwrap_or(true),
+            Some(o) => {
+                let name_ok = o.name.as_deref().map(|n| n == os_name).unwrap_or(true);
+                let arch_ok = o.arch.as_deref().map(arch_matches).unwrap_or(true);
+                name_ok && arch_ok
+            }
         };
         if matches {
             allowed = rule.action == "allow";
@@ -315,7 +356,7 @@ pub async fn launch_profile(
     let mut lib_tasks: Vec<(String, PathBuf, Option<String>)> = Vec::new();
 
     for lib in &version_meta.libraries {
-        if !rules_allow_current_os(&lib.rules) {
+        if !rules_allow_current_os(&lib.rules) || !library_name_matches_arch(&lib.name) {
             continue;
         }
         if let Some(artifact) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
@@ -483,8 +524,17 @@ pub async fn launch_profile(
         }
     }
 
-    // 8. Build JVM + Minecraft arguments
+    // 8. Build JVM + Minecraft arguments (matching Mojang 26.3 + Java 25 requirements)
     emit_progress(&app, "launch", format!("Launching {}...", profile.name), 95);
+    let natives_root = instance_dir.join("natives");
+    let natives_java = natives_root.join("java");
+    let natives_jna = natives_root.join("jna");
+    let natives_lwjgl = natives_root.join("lwjgl");
+    let natives_netty = natives_root.join("netty");
+    for d in [&natives_java, &natives_jna, &natives_lwjgl, &natives_netty] {
+        let _ = fs::create_dir_all(d);
+    }
+
     let cp_sep = if cfg!(windows) { ";" } else { ":" };
     let classpath = classpath_entries
         .iter()
@@ -500,6 +550,30 @@ pub async fn launch_profile(
     if settings.use_zgc {
         jvm_args.push("-XX:+UseZGC".to_string());
     }
+    if cfg!(windows) {
+        jvm_args.push(
+            "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump"
+                .to_string(),
+        );
+    }
+    if profile.java_major >= 25 {
+        jvm_args.push("-XX:StackShadowPages=32".to_string());
+        jvm_args.push("--enable-native-access=ALL-UNNAMED".to_string());
+        jvm_args.push("--add-exports".to_string());
+        jvm_args.push("java.base/jdk.internal.misc=ALL-UNNAMED".to_string());
+    }
+    jvm_args.push(format!("-Djava.library.path={}", natives_java.to_string_lossy()));
+    jvm_args.push(format!("-Djna.tmpdir={}", natives_jna.to_string_lossy()));
+    jvm_args.push(format!(
+        "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
+        natives_lwjgl.to_string_lossy()
+    ));
+    jvm_args.push(format!(
+        "-Dio.netty.native.workdir={}",
+        natives_netty.to_string_lossy()
+    ));
+    jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.1.3".to_string());
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);
     jvm_args.push(main_class);

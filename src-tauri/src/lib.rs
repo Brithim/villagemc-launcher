@@ -119,6 +119,35 @@ fn get_instance_path(state: State<'_, AppState>, profile_id: String) -> String {
 }
 
 #[tauri::command]
+fn open_instance_folder(state: State<'_, AppState>, profile_id: String) -> Result<(), String> {
+    let dir = state.paths.instance_dir(&profile_id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create instance folder: {e}"))?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn list_installed_content(
     state: State<'_, AppState>,
     profile_id: String,
@@ -341,6 +370,7 @@ pub fn run() {
             create_profile,
             delete_profile,
             get_instance_path,
+            open_instance_folder,
             list_installed_content,
             toggle_content,
             delete_content,

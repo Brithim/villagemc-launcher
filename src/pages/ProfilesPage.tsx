@@ -219,8 +219,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
                 >
                   <button
                     onClick={async () => {
-                      const path = await api.getInstancePath(p.id);
-                      await api.openFolder(path);
+                      await api.openInstanceFolder(p.id);
                     }}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
                     title="Open instance folder"

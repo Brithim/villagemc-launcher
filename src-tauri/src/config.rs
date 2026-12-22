@@ -36,7 +36,7 @@ impl Default for AppSettings {
             .to_string();
         Self {
             ram_mb: 6144,
-            use_zgc: true,
+            use_zgc: false,
             width: 1280,
             height: 720,
             fullscreen: false,

@@ -66,8 +66,7 @@ export const PlayPage: React.FC<PlayPageProps> = ({
     if (!activeProfile) return;
     setOpeningFolder(true);
     try {
-      const path = await api.getInstancePath(activeProfile.id);
-      await api.openFolder(path);
+      await api.openInstanceFolder(activeProfile.id);
     } finally {
       setOpeningFolder(false);
     }
