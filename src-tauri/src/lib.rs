@@ -337,6 +337,16 @@ async fn stop_server_modpack(state: State<'_, AppState>) -> Result<String, Strin
 }
 
 #[tauri::command]
+async fn save_curated_manifest(
+    state: State<'_, AppState>,
+    manifest: CuratedManifest,
+) -> Result<CuratedManifest, String> {
+    let settings = state.paths.load_settings();
+    let acc = auth::ensure_valid_account(&state.http, &settings.ms_client_id, &state.paths).await?;
+    server::save_curated_manifest(&state.http, &acc.mc_access_token, &manifest).await
+}
+
+#[tauri::command]
 async fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -401,6 +411,7 @@ pub fn run() {
             switch_server_world,
             start_server_modpack,
             stop_server_modpack,
+            save_curated_manifest,
             launch_game,
         ])
         .run(tauri::generate_context!())

@@ -232,6 +232,9 @@ export const api = {
 
   stopServerModpack: (): Promise<string> => invoke("stop_server_modpack"),
 
+  saveCuratedManifest: (manifest: CuratedManifest): Promise<CuratedManifest> =>
+    invoke("save_curated_manifest", { manifest }),
+
   launchGame: (profileId: string): Promise<void> =>
     invoke("launch_game", { profileId }),
 

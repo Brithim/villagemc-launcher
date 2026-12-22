@@ -10,9 +10,17 @@ import {
   Loader2,
   Map,
   Clock,
+  Sliders,
+  Plus,
+  Trash2,
+  Save,
+  Search,
 } from "lucide-react";
 import type {
   AccountPublicView,
+  CuratedManifest,
+  CuratedModEntry,
+  ModrinthHit,
   NetworkOverview,
   Profile,
   ProgressEvent,
@@ -46,6 +54,16 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Curated Base Manifest Editor state
+  const [manifest, setManifest] = useState<CuratedManifest | null>(null);
+  const [savingManifest, setSavingManifest] = useState(false);
+  const [modQuery, setModQuery] = useState("");
+  const [modKind, setModKind] = useState<"mod" | "shader" | "resourcepack">(
+    "mod"
+  );
+  const [modHits, setModHits] = useState<ModrinthHit[]>([]);
+  const [searchingMods, setSearchingMods] = useState(false);
+
   const isAdmin = Boolean(
     account && ADMIN_USERS.has(account.username.toLowerCase())
   );
@@ -65,7 +83,80 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
   useEffect(() => {
     refresh();
+    api.getCuratedManifest().then(setManifest).catch(() => {});
   }, []);
+
+  const handleSearchManifestMod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manifest) return;
+    setSearchingMods(true);
+    try {
+      const hits = await api.searchModrinth(
+        modQuery,
+        modKind,
+        modKind === "mod" ? manifest.minecraft_version : undefined,
+        modKind === "mod" ? manifest.loader : undefined
+      );
+      setModHits(hits.slice(0, 8));
+    } catch (err) {
+      onNotify(String(err), "error");
+    } finally {
+      setSearchingMods(false);
+    }
+  };
+
+  const addEntryToManifest = (hit: ModrinthHit) => {
+    if (!manifest) return;
+    if (manifest.entries.some((e) => e.project_id === hit.project_id)) {
+      onNotify(`'${hit.title}' is already in the Base profile manifest.`, "info");
+      return;
+    }
+    const nextEntry: CuratedModEntry = {
+      project_id: hit.project_id,
+      slug: hit.slug,
+      name: hit.title,
+      kind: modKind,
+      required: modKind === "mod",
+      description: hit.description,
+    };
+    setManifest({ ...manifest, entries: [...manifest.entries, nextEntry] });
+    onNotify(`Added '${hit.title}' — click Save & Publish to push to server.`, "info");
+  };
+
+  const removeManifestEntry = (projectId: string) => {
+    if (!manifest) return;
+    setManifest({
+      ...manifest,
+      entries: manifest.entries.filter((e) => e.project_id !== projectId),
+    });
+  };
+
+  const toggleManifestRequired = (projectId: string) => {
+    if (!manifest) return;
+    setManifest({
+      ...manifest,
+      entries: manifest.entries.map((e) =>
+        e.project_id === projectId ? { ...e, required: !e.required } : e
+      ),
+    });
+  };
+
+  const handleSaveManifest = async () => {
+    if (!manifest) return;
+    setSavingManifest(true);
+    try {
+      const saved = await api.saveCuratedManifest(manifest);
+      setManifest(saved);
+      onNotify(
+        "Published updated VillageMC Base manifest to server! Everyone can now click Sync Base Mods.",
+        "success"
+      );
+    } catch (err) {
+      onNotify(String(err), "error");
+    } finally {
+      setSavingManifest(false);
+    }
+  };
 
   const handleDownloadPack = async (packId: string, packName: string) => {
     setBusyId(`dl:${packId}`);
@@ -305,6 +396,206 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
               </div>
             )}
           </div>
+
+          {/* Base Profile Manifest Editor (Admin Only) */}
+          {isAdmin && manifest && (
+            <div className="glass-card rounded-3xl p-5 space-y-4 border border-cherry/25">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-cherry" />
+                  <div>
+                    <h3 className="text-sm font-bold text-white">
+                      Edit Synced Base Profile Manifest
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      Controls what gets synced to every player when they click{" "}
+                      <span className="text-emerald font-semibold">
+                        Sync Base Mods
+                      </span>{" "}
+                      ({manifest.source === "remote" ? "Live from Server" : "Bundled Default"}).
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleSaveManifest}
+                  disabled={savingManifest}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cherry text-slate-950 text-xs font-bold hover:brightness-110 disabled:opacity-60"
+                >
+                  {savingManifest ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  Save &amp; Publish to Server
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase tracking-wider text-slate-400">
+                    MC Version
+                  </label>
+                  <input
+                    type="text"
+                    value={manifest.minecraft_version}
+                    onChange={(e) =>
+                      setManifest({
+                        ...manifest,
+                        minecraft_version: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase tracking-wider text-slate-400">
+                    Loader
+                  </label>
+                  <select
+                    value={manifest.loader}
+                    onChange={(e) =>
+                      setManifest({ ...manifest, loader: e.target.value })
+                    }
+                    className="w-full px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white"
+                  >
+                    <option value="fabric">fabric</option>
+                    <option value="neoforge">neoforge</option>
+                    <option value="forge">forge</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] uppercase tracking-wider text-slate-400">
+                    Server Address
+                  </label>
+                  <input
+                    type="text"
+                    value={manifest.server_address}
+                    onChange={(e) =>
+                      setManifest({
+                        ...manifest,
+                        server_address: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Current Manifest Entries */}
+              <div className="divide-y divide-white/5 rounded-2xl bg-slate-950/55 border border-white/10 px-3">
+                {manifest.entries.map((entry) => (
+                  <div
+                    key={entry.project_id}
+                    className="py-2.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-white truncate">
+                          {entry.name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-sky uppercase">
+                          {entry.kind}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500">
+                          {entry.project_id}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {entry.description}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleManifestRequired(entry.project_id)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
+                          entry.required
+                            ? "bg-emerald/15 border-emerald/35 text-emerald"
+                            : "bg-white/5 border-white/10 text-slate-400"
+                        }`}
+                      >
+                        {entry.required ? "Required" : "Optional"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeManifestEntry(entry.project_id)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                        title="Remove from Base manifest"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Search Modrinth to add items */}
+              <form
+                onSubmit={handleSearchManifestMod}
+                className="flex flex-wrap gap-2"
+              >
+                <select
+                  value={modKind}
+                  onChange={(e) =>
+                    setModKind(
+                      e.target.value as "mod" | "shader" | "resourcepack"
+                    )
+                  }
+                  className="px-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white"
+                >
+                  <option value="mod">Mod</option>
+                  <option value="shader">Shader</option>
+                  <option value="resourcepack">Resource Pack</option>
+                </select>
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={modQuery}
+                    onChange={(e) => setModQuery(e.target.value)}
+                    placeholder="Search Modrinth to add to Base profile (e.g. Zoomify, AppleSkin, Simple Voice Chat)..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white placeholder:text-slate-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={searchingMods}
+                  className="px-3.5 py-2 rounded-xl bg-sky text-slate-950 text-xs font-bold hover:brightness-110"
+                >
+                  {searchingMods ? "Searching..." : "Search Modrinth"}
+                </button>
+              </form>
+
+              {modHits.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {modHits.map((hit) => (
+                    <div
+                      key={hit.project_id}
+                      className="rounded-xl bg-slate-950/75 border border-white/10 p-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-white truncate">
+                          {hit.title}
+                        </p>
+                        <p className="text-[10px] text-slate-400 truncate">
+                          {hit.description}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => addEntryToManifest(hit)}
+                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Worlds & Maps Switcher */}
           <div className="glass-card rounded-3xl p-5 space-y-4">

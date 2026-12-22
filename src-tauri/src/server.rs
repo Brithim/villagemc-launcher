@@ -555,6 +555,22 @@ pub async fn stop_server_modpack(
     Ok("Stopped active server world/modpack.".to_string())
 }
 
+pub async fn save_curated_manifest(
+    client: &Client,
+    mc_access_token: &str,
+    manifest: &CuratedManifest,
+) -> Result<CuratedManifest, String> {
+    let body = serde_json::to_value(manifest)
+        .map_err(|e| format!("Failed to serialize manifest: {e}"))?;
+    let raw = post_mojang_authed(client, MANIFEST_ENDPOINT, mc_access_token, body).await?;
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if let Ok(saved) = serde_json::from_value::<CuratedManifest>(val["manifest"].clone()) {
+            return Ok(saved);
+        }
+    }
+    Ok(manifest.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
