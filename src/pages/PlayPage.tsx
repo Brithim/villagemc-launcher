@@ -36,7 +36,7 @@ interface PlayPageProps {
   onRefreshStatus: () => void;
   links: NetworkLinks;
   progress: ProgressEvent | null;
-  launching: boolean;
+  gameState: "idle" | "launching" | "running";
   onLaunch: () => void;
   autoJoinEnabled: boolean;
   onToggleAutoJoin: (enabled: boolean) => void;
@@ -57,7 +57,7 @@ export const PlayPage: React.FC<PlayPageProps> = ({
   onRefreshStatus,
   links,
   progress,
-  launching,
+  gameState,
   onLaunch,
   autoJoinEnabled,
   onToggleAutoJoin,
@@ -210,15 +210,27 @@ export const PlayPage: React.FC<PlayPageProps> = ({
           <div className="flex flex-col gap-3 min-w-[235px]">
             <button
               onClick={onLaunch}
-              disabled={launching}
-              className="group relative flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-gradient-to-r from-cherry to-pink-400 text-slate-950 font-extrabold text-base shadow-cherry hover:brightness-110 active:scale-[0.99] transition disabled:opacity-60"
+              disabled={gameState !== "idle"}
+              className={`group relative flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl font-extrabold text-base active:scale-[0.99] transition ${
+                gameState === "running"
+                  ? "bg-emerald/20 border border-emerald/45 text-emerald cursor-default"
+                  : "bg-gradient-to-r from-cherry to-pink-400 text-slate-950 shadow-cherry hover:brightness-110 disabled:opacity-70"
+              }`}
             >
-              {launching ? (
+              {gameState === "launching" ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
+              ) : gameState === "running" ? (
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald animate-pulse" />
               ) : (
                 <Play className="w-5 h-5 fill-slate-950" />
               )}
-              <span>{launching ? "Launching..." : "Play VillageMC"}</span>
+              <span>
+                {gameState === "launching"
+                  ? "Launching..."
+                  : gameState === "running"
+                  ? "Running"
+                  : "Play VillageMC"}
+              </span>
             </button>
 
             <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950/60 border border-white/10 cursor-pointer text-[11px] text-slate-300 hover:border-white/20 transition">

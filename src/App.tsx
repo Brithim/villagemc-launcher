@@ -42,7 +42,9 @@ export const App: React.FC = () => {
   });
 
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
-  const [launching, setLaunching] = useState(false);
+  const [gameState, setGameState] = useState<"idle" | "launching" | "running">(
+    "idle"
+  );
   const [syncing, setSyncing] = useState(false);
   const [downloadingPackId, setDownloadingPackId] = useState<string | null>(
     null
@@ -108,14 +110,20 @@ export const App: React.FC = () => {
 
     const unlisteners: (() => void)[] = [];
     api
-      .onLaunchProgress((ev) => setProgress(ev))
+      .onLaunchProgress((ev) => {
+        setProgress(ev);
+        if (ev.stage === "running") {
+          setGameState("running");
+        }
+      })
       .then((u) => unlisteners.push(u));
     api
       .onGameLog((ev) => setLogs((prev) => [...prev.slice(-499), ev]))
       .then((u) => unlisteners.push(u));
     api
       .onGameExited(() => {
-        setLaunching(false);
+        setGameState("idle");
+        setProgress(null);
       })
       .then((u) => unlisteners.push(u));
 
@@ -153,7 +161,7 @@ export const App: React.FC = () => {
 
   const handleLaunch = async () => {
     if (!activeProfile) return;
-    setLaunching(true);
+    setGameState("launching");
     setProgress({
       stage: "init",
       message: `Preparing ${activeProfile.name}...`,
@@ -161,9 +169,10 @@ export const App: React.FC = () => {
     });
     try {
       await api.launchGame(activeProfile.id);
+      setGameState("running");
       notify(`Launched ${activeProfile.name}!`, "success");
     } catch (err) {
-      setLaunching(false);
+      setGameState("idle");
       setProgress(null);
       notify(String(err), "error");
     }
@@ -281,7 +290,7 @@ export const App: React.FC = () => {
             onRefreshStatus={refreshStatus}
             links={links}
             progress={progress}
-            launching={launching}
+            gameState={gameState}
             onLaunch={handleLaunch}
             autoJoinEnabled={settings?.auto_join_enabled ?? true}
             onToggleAutoJoin={handleToggleAutoJoin}
