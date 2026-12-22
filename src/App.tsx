@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Sparkles, X, Loader2 } from "lucide-react";
+import { check as checkUpdate, type Update } from "@tauri-apps/plugin-updater";
 import { Sidebar, type NavTab } from "./components/Sidebar";
 import { LogDrawer } from "./components/LogDrawer";
 import { PlayPage } from "./pages/PlayPage";
+import { NetworkPage } from "./pages/NetworkPage";
 import { ProfilesPage } from "./pages/ProfilesPage";
 import { ModsPage } from "./pages/ModsPage";
 import { SettingsPage } from "./pages/SettingsPage";
-import { api } from "./lib/tauri";
+import { api, isTauriEnv } from "./lib/tauri";
 import type {
   AccountPublicView,
   AppSettings,
@@ -13,6 +16,7 @@ import type {
   NetworkLinks,
   Profile,
   ProgressEvent,
+  ServerModpacksResponse,
   ServerStatus,
 } from "./types/launcher";
 
@@ -28,6 +32,8 @@ export const App: React.FC = () => {
   const [account, setAccount] = useState<AccountPublicView | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
+  const [serverModpacks, setServerModpacks] =
+    useState<ServerModpacksResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [links, setLinks] = useState<NetworkLinks>({
     web_panel: "https://maps.villagemc.xyz",
@@ -37,11 +43,17 @@ export const App: React.FC = () => {
 
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [launching, setLaunching] = useState(false);
-  const [handoffLoading, setHandoffLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [downloadingPackId, setDownloadingPackId] = useState<string | null>(
+    null
+  );
   const [logsOpen, setLogsOpen] = useState(false);
   const [logs, setLogs] = useState<GameLogEvent[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
+
+  // Startup auto-update banner
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
 
   const notify = (
     message: string,
@@ -69,21 +81,37 @@ export const App: React.FC = () => {
     }
   };
 
+  const refreshServerModpacks = async () => {
+    try {
+      const resp = await api.getServerModpacks();
+      setServerModpacks(resp);
+    } catch {
+      // Orchestrator may not have restarted yet; silently ignore
+    }
+  };
+
   useEffect(() => {
     api.getSettings().then(setSettings);
     api.getAccount().then(setAccount);
     api.getNetworkLinks().then(setLinks);
     refreshProfiles();
     refreshStatus();
+    refreshServerModpacks();
+
+    if (isTauriEnv()) {
+      checkUpdate()
+        .then((u) => {
+          if (u) setAvailableUpdate(u);
+        })
+        .catch(() => {});
+    }
 
     const unlisteners: (() => void)[] = [];
     api
       .onLaunchProgress((ev) => setProgress(ev))
       .then((u) => unlisteners.push(u));
     api
-      .onGameLog((ev) =>
-        setLogs((prev) => [...prev.slice(-499), ev])
-      )
+      .onGameLog((ev) => setLogs((prev) => [...prev.slice(-499), ev]))
       .then((u) => unlisteners.push(u));
     api
       .onGameExited(() => {
@@ -111,6 +139,13 @@ export const App: React.FC = () => {
     await api.saveSettings(next);
   };
 
+  const handleToggleAutoJoin = async (enabled: boolean) => {
+    if (!settings) return;
+    const next = { ...settings, auto_join_enabled: enabled };
+    setSettings(next);
+    await api.saveSettings(next);
+  };
+
   const handleSaveSettings = async (next: AppSettings) => {
     await api.saveSettings(next);
     setSettings(next);
@@ -134,30 +169,20 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleLaunchViaOfficial = async () => {
-    if (!activeProfile) return;
-    setHandoffLoading(true);
+  const handleQuickDownloadPack = async (packId: string, packName: string) => {
+    setDownloadingPackId(packId);
     try {
-      const msg = await api.launchViaOfficialLauncher(activeProfile.id);
-      notify(msg, "success");
+      const report = await api.installServerModpack(packId);
+      await refreshProfiles();
+      await handleSelectProfile(report.profile.id);
+      notify(
+        `Synced '${packName}' (${report.files_downloaded} file(s) downloaded)! Click Play VillageMC to launch.`,
+        "success"
+      );
     } catch (err) {
       notify(String(err), "error");
     } finally {
-      setHandoffLoading(false);
-      window.setTimeout(() => setProgress(null), 2500);
-    }
-  };
-
-  const handleLaunchViaPrism = async () => {
-    if (!activeProfile) return;
-    setHandoffLoading(true);
-    try {
-      const msg = await api.launchViaPrismLauncher(activeProfile.id);
-      notify(msg, "success");
-    } catch (err) {
-      notify(String(err), "error");
-    } finally {
-      setHandoffLoading(false);
+      setDownloadingPackId(null);
       window.setTimeout(() => setProgress(null), 2500);
     }
   };
@@ -185,6 +210,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleInstallBannerUpdate = async () => {
+    if (!availableUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      await availableUpdate.downloadAndInstall();
+      notify(
+        `Updated to v${availableUpdate.version}! Restart VillageMC Launcher to apply.`,
+        "success"
+      );
+      setAvailableUpdate(null);
+    } catch (err) {
+      notify(`Update failed: ${String(err)}`, "error");
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
+
   return (
     <div className="h-screen w-screen flex cozy-bg text-slate-100 overflow-hidden select-none">
       <Sidebar
@@ -198,6 +240,36 @@ export const App: React.FC = () => {
       />
 
       <main className="flex-1 h-full overflow-y-auto p-6 md:p-8 pb-20">
+        {/* Startup Auto-Update Banner */}
+        {availableUpdate && (
+          <div className="max-w-4xl mx-auto mb-5 glass-card rounded-2xl px-4 py-3 border border-cherry/40 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <Sparkles className="w-4 h-4 text-cherry shrink-0" />
+              <span className="text-white font-semibold">
+                VillageMC Launcher v{availableUpdate.version} is ready!
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleInstallBannerUpdate}
+                disabled={installingUpdate}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cherry text-slate-950 text-xs font-bold hover:brightness-110 disabled:opacity-60"
+              >
+                {installingUpdate && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                {installingUpdate ? "Updating..." : "Install Update"}
+              </button>
+              <button
+                onClick={() => setAvailableUpdate(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === "play" && (
           <PlayPage
             account={account}
@@ -211,11 +283,25 @@ export const App: React.FC = () => {
             progress={progress}
             launching={launching}
             onLaunch={handleLaunch}
-            onLaunchViaOfficial={handleLaunchViaOfficial}
-            onLaunchViaPrism={handleLaunchViaPrism}
-            handoffLoading={handoffLoading}
+            autoJoinEnabled={settings?.auto_join_enabled ?? true}
+            onToggleAutoJoin={handleToggleAutoJoin}
+            serverModpacks={serverModpacks}
+            onQuickDownloadPack={handleQuickDownloadPack}
+            downloadingPackId={downloadingPackId}
             onSyncBase={handleSyncBase}
             syncing={syncing}
+          />
+        )}
+
+        {activeTab === "network" && (
+          <NetworkPage
+            account={account}
+            profiles={profiles}
+            onRefreshProfiles={refreshProfiles}
+            onSelectProfile={handleSelectProfile}
+            onGoToPlay={() => setActiveTab("play")}
+            progress={progress}
+            onNotify={notify}
           />
         )}
 

@@ -9,10 +9,19 @@ pub const BLUEMAP_SMP_URL: &str = "https://maps.villagemc.xyz/bluemap-smp/";
 pub const BLUEMAP_HUB_URL: &str = "https://maps.villagemc.xyz/bluemap/";
 pub const STATUS_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/status";
 pub const MANIFEST_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/manifest";
+pub const MODPACKS_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/modpacks";
+pub const OVERVIEW_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/overview";
+pub const SWITCH_WORLD_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/switch-world";
+pub const MODPACK_START_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/modpack/start";
+pub const MODPACK_STOP_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/modpack/stop";
 
 pub const BASE_PROFILE_ID: &str = "villagemc-cozy-26-3";
 pub const DEFAULT_MC_VERSION: &str = "26.3";
 pub const DEFAULT_MS_CLIENT_ID: &str = "77155180-1609-476b-b461-7567b6a5159c";
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -25,6 +34,8 @@ pub struct AppSettings {
     pub ms_client_id: String,
     pub curseforge_api_key: String,
     pub auto_join_server: String,
+    #[serde(default = "default_true")]
+    pub auto_join_enabled: bool,
     pub close_on_launch: bool,
 }
 
@@ -44,6 +55,7 @@ impl Default for AppSettings {
             ms_client_id: bundled_client_id,
             curseforge_api_key: String::new(),
             auto_join_server: DEFAULT_SERVER_ADDRESS.to_string(),
+            auto_join_enabled: true,
             close_on_launch: false,
         }
     }

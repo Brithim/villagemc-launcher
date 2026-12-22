@@ -1,6 +1,7 @@
 import React from "react";
 import {
   Play,
+  Globe,
   Layers,
   Puzzle,
   Settings,
@@ -10,7 +11,7 @@ import {
 import type { AccountPublicView } from "../types/launcher";
 import { AccountPill } from "./AccountPill";
 
-export type NavTab = "play" | "profiles" | "mods" | "settings";
+export type NavTab = "play" | "network" | "profiles" | "mods" | "settings";
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -24,6 +25,11 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: React.ReactNode }[] = [
   { id: "play", label: "Play", icon: <Play className="w-4 h-4" /> },
+  {
+    id: "network",
+    label: "VillageMC Network",
+    icon: <Globe className="w-4 h-4" />,
+  },
   {
     id: "profiles",
     label: "Profiles & Packs",

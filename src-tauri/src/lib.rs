@@ -13,7 +13,7 @@ use mods::{ModUpdateCandidate, ModpackImportReport, ModrinthHit, SyncReport};
 use profiles::{CreateProfileRequest, InstalledContent, Profile};
 use reqwest::Client;
 use serde::Serialize;
-use server::{CuratedManifest, ServerStatus};
+use server::{CuratedManifest, NetworkOverview, ServerModpacksResponse, ServerStatus};
 use std::path::PathBuf;
 use tauri::{AppHandle, State};
 
@@ -291,37 +291,49 @@ async fn apply_mod_updates(
 }
 
 #[tauri::command]
-async fn launch_via_official_launcher(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    profile_id: String,
-) -> Result<String, String> {
-    let settings = state.paths.load_settings();
-    minecraft::sync_and_open_official_launcher(
-        app,
-        state.http.clone(),
-        state.paths.clone(),
-        settings,
-        profile_id,
-    )
-    .await
+async fn get_server_modpacks(state: State<'_, AppState>) -> Result<ServerModpacksResponse, String> {
+    server::fetch_server_modpacks(&state.http).await
 }
 
 #[tauri::command]
-async fn launch_via_prism_launcher(
+async fn get_network_overview(state: State<'_, AppState>) -> Result<NetworkOverview, String> {
+    server::fetch_network_overview(&state.http).await
+}
+
+#[tauri::command]
+async fn install_server_modpack(
     app: AppHandle,
     state: State<'_, AppState>,
-    profile_id: String,
+    pack_id: String,
+) -> Result<ModpackImportReport, String> {
+    mods::install_server_modpack(&app, &state.http, &state.paths, &pack_id).await
+}
+
+#[tauri::command]
+async fn switch_server_world(
+    state: State<'_, AppState>,
+    map_id: String,
 ) -> Result<String, String> {
     let settings = state.paths.load_settings();
-    minecraft::sync_and_open_prism_launcher(
-        app,
-        state.http.clone(),
-        state.paths.clone(),
-        settings,
-        profile_id,
-    )
-    .await
+    let acc = auth::ensure_valid_account(&state.http, &settings.ms_client_id, &state.paths).await?;
+    server::switch_server_world(&state.http, &acc.mc_access_token, &map_id).await
+}
+
+#[tauri::command]
+async fn start_server_modpack(
+    state: State<'_, AppState>,
+    pack_id: String,
+) -> Result<String, String> {
+    let settings = state.paths.load_settings();
+    let acc = auth::ensure_valid_account(&state.http, &settings.ms_client_id, &state.paths).await?;
+    server::start_server_modpack(&state.http, &acc.mc_access_token, &pack_id).await
+}
+
+#[tauri::command]
+async fn stop_server_modpack(state: State<'_, AppState>) -> Result<String, String> {
+    let settings = state.paths.load_settings();
+    let acc = auth::ensure_valid_account(&state.http, &settings.ms_client_id, &state.paths).await?;
+    server::stop_server_modpack(&state.http, &acc.mc_access_token).await
 }
 
 #[tauri::command]
@@ -383,8 +395,12 @@ pub fn run() {
             import_modpack_archive,
             check_mod_updates,
             apply_mod_updates,
-            launch_via_official_launcher,
-            launch_via_prism_launcher,
+            get_server_modpacks,
+            get_network_overview,
+            install_server_modpack,
+            switch_server_world,
+            start_server_modpack,
+            stop_server_modpack,
             launch_game,
         ])
         .run(tauri::generate_context!())

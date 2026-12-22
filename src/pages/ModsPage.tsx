@@ -359,6 +359,64 @@ export const ModsPage: React.FC<ModsPageProps> = ({
       </div>
 
       {/* Modrinth Search Bar (for browse / shaders / resourcepacks) */}
+      {tab === "shaders" && (
+        <div className="glass-card rounded-2xl p-4 space-y-2.5 border border-cherry/20">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-cherry">
+            Cozy Shader Presets (1-Click Install)
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {[
+              {
+                id: "HVnmMxH1",
+                name: "Complementary Reimagined",
+                note: "Vanilla-faithful cozy lighting",
+              },
+              {
+                id: "Q1vvjJYV",
+                name: "BSL Shaders",
+                note: "Warm dreamy atmosphere",
+              },
+              {
+                id: "izsIPI7a",
+                name: "MakeUp - Ultra Fast",
+                note: "High-FPS lightweight shaders",
+              },
+            ].map((preset) => (
+              <button
+                key={preset.id}
+                onClick={() =>
+                  handleInstall({
+                    project_id: preset.id,
+                    slug: preset.id,
+                    title: preset.name,
+                    description: preset.note,
+                    downloads: 0,
+                    project_type: "shader",
+                    author: "Curated",
+                  })
+                }
+                disabled={installingId === preset.id}
+                className="rounded-xl bg-slate-950/65 hover:bg-cherry/10 border border-white/10 hover:border-cherry/35 p-3 text-left transition flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {preset.name}
+                  </p>
+                  <p className="text-[10px] text-slate-400 truncate">
+                    {preset.note}
+                  </p>
+                </div>
+                {installingId === preset.id ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-cherry shrink-0" />
+                ) : (
+                  <Download className="w-4 h-4 text-cherry shrink-0" />
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {tab !== "installed" && (
         <form onSubmit={handleSearch} className="flex gap-2">
           <div className="relative flex-1">

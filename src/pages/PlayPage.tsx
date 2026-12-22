@@ -12,12 +12,15 @@ import {
   WifiOff,
   Loader2,
   ShieldCheck,
+  Package,
+  Download,
 } from "lucide-react";
 import type {
   AccountPublicView,
   NetworkLinks,
   Profile,
   ProgressEvent,
+  ServerModpacksResponse,
   ServerStatus,
 } from "../types/launcher";
 import { api } from "../lib/tauri";
@@ -35,9 +38,11 @@ interface PlayPageProps {
   progress: ProgressEvent | null;
   launching: boolean;
   onLaunch: () => void;
-  onLaunchViaOfficial: () => void;
-  onLaunchViaPrism: () => void;
-  handoffLoading: boolean;
+  autoJoinEnabled: boolean;
+  onToggleAutoJoin: (enabled: boolean) => void;
+  serverModpacks: ServerModpacksResponse | null;
+  onQuickDownloadPack: (packId: string, packName: string) => void;
+  downloadingPackId: string | null;
   onSyncBase: () => void;
   syncing: boolean;
 }
@@ -54,9 +59,11 @@ export const PlayPage: React.FC<PlayPageProps> = ({
   progress,
   launching,
   onLaunch,
-  onLaunchViaOfficial,
-  onLaunchViaPrism,
-  handoffLoading,
+  autoJoinEnabled,
+  onToggleAutoJoin,
+  serverModpacks,
+  onQuickDownloadPack,
+  downloadingPackId,
   onSyncBase,
   syncing,
 }) => {
@@ -200,10 +207,10 @@ export const PlayPage: React.FC<PlayPageProps> = ({
           </div>
 
           {/* Primary Play Action */}
-          <div className="flex flex-col gap-3 min-w-[230px]">
+          <div className="flex flex-col gap-3 min-w-[235px]">
             <button
               onClick={onLaunch}
-              disabled={launching || handoffLoading}
+              disabled={launching}
               className="group relative flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-gradient-to-r from-cherry to-pink-400 text-slate-950 font-extrabold text-base shadow-cherry hover:brightness-110 active:scale-[0.99] transition disabled:opacity-60"
             >
               {launching ? (
@@ -214,40 +221,19 @@ export const PlayPage: React.FC<PlayPageProps> = ({
               <span>{launching ? "Launching..." : "Play VillageMC"}</span>
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={onLaunchViaPrism}
-                disabled={launching || handoffLoading}
-                title="Syncs mods, shaders & auto-join into Prism Launcher and launches directly"
-                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-sky/15 hover:bg-sky/25 border border-sky/35 text-sky text-xs font-bold transition disabled:opacity-60"
-              >
-                {handoffLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ExternalLink className="w-3.5 h-3.5" />
-                )}
-                <span>Prism</span>
-              </button>
-
-              <button
-                onClick={onLaunchViaOfficial}
-                disabled={launching || handoffLoading}
-                title="Syncs this profile, Fabric loader, mods & shaders into the Official Minecraft Launcher"
-                className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald/15 hover:bg-emerald/25 border border-emerald/35 text-emerald text-xs font-bold transition disabled:opacity-60"
-              >
-                {handoffLoading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ExternalLink className="w-3.5 h-3.5" />
-                )}
-                <span>Official MC</span>
-              </button>
-            </div>
+            <label className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950/60 border border-white/10 cursor-pointer text-[11px] text-slate-300 hover:border-white/20 transition">
+              <span>Auto-join server on launch</span>
+              <input
+                type="checkbox"
+                checked={autoJoinEnabled}
+                onChange={(e) => onToggleAutoJoin(e.target.checked)}
+                className="accent-emerald"
+              />
+            </label>
 
             {!account && (
-              <p className="text-[11px] text-slate-400 text-center">
-                Launch via <span className="text-sky font-semibold">Prism</span> or{" "}
-                <span className="text-emerald font-semibold">Official MC</span> while Mojang reviews direct login.
+              <p className="text-[11px] text-amber text-center">
+                Sign in with Microsoft in the sidebar to play.
               </p>
             )}
 
@@ -269,6 +255,55 @@ export const PlayPage: React.FC<PlayPageProps> = ({
 
       {/* Live Progress Bar */}
       <LaunchProgress progress={progress} />
+
+      {/* Server Modpacks Quick-Download Banner */}
+      {serverModpacks && serverModpacks.modpacks.length > 0 && (
+        <div className="glass-card rounded-2xl p-4 border border-sky/25 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-sky/15 border border-sky/30 flex items-center justify-center text-sky shrink-0">
+              <Package className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-white">
+                Server Modpack Ready:{" "}
+                <span className="text-sky">
+                  {serverModpacks.modpacks.find((m) => m.active)?.name ||
+                    serverModpacks.modpacks[0].name}
+                </span>
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {(() => {
+                  const p =
+                    serverModpacks.modpacks.find((m) => m.active) ||
+                    serverModpacks.modpacks[0];
+                  return `MC ${p.mc_version} · ${p.loader} · ${p.mod_count} mods · port ${serverModpacks.modpack_port}`;
+                })()}
+              </p>
+            </div>
+          </div>
+
+          {(() => {
+            const p =
+              serverModpacks.modpacks.find((m) => m.active) ||
+              serverModpacks.modpacks[0];
+            const hasLocal = profiles.some((pr) => pr.id === `server-${p.id}`);
+            return (
+              <button
+                onClick={() => onQuickDownloadPack(p.id, p.name)}
+                disabled={downloadingPackId !== null}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky text-slate-950 text-xs font-bold hover:brightness-110 transition disabled:opacity-60"
+              >
+                {downloadingPackId === p.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                {hasLocal ? "Sync Server Pack" : "Quick Download Pack"}
+              </button>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Quick Actions Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

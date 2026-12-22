@@ -192,17 +192,31 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </div>
         </div>
 
-        <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-200">
-          <input
-            type="checkbox"
-            checked={draft.fullscreen}
-            onChange={(e) =>
-              setDraft({ ...draft, fullscreen: e.target.checked })
-            }
-            className="accent-cherry"
-          />
-          Launch Minecraft in Fullscreen
-        </label>
+        <div className="flex flex-wrap gap-5">
+          <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={draft.fullscreen}
+              onChange={(e) =>
+                setDraft({ ...draft, fullscreen: e.target.checked })
+              }
+              className="accent-cherry"
+            />
+            Launch Minecraft in Fullscreen
+          </label>
+
+          <label className="flex items-center gap-2.5 cursor-pointer text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={draft.auto_join_enabled}
+              onChange={(e) =>
+                setDraft({ ...draft, auto_join_enabled: e.target.checked })
+              }
+              className="accent-emerald"
+            />
+            Auto-Join Server on Launch
+          </label>
+        </div>
       </div>
 
       {/* Managed Java Runtimes */}
@@ -280,7 +294,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <div className="glass-card rounded-3xl p-4 flex items-center justify-between">
         <div>
           <p className="text-xs font-bold text-white">
-            VillageMC Launcher v0.1.3
+            VillageMC Launcher v0.2.0
           </p>
           <p className="text-[11px] text-slate-400">
             Checks GitHub Releases for Windows &amp; Linux updates.

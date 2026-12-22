@@ -379,8 +379,11 @@ pub async fn launch_profile(
         }
     }
 
-    // 6. Resolve mod loader (Fabric / Vanilla / NeoForge & Forge)
+    // 6. Resolve mod loader (Fabric / Vanilla / Native Forge & NeoForge)
     let mut main_class = version_meta.main_class.clone();
+    let mut extra_loader_jvm_args: Vec<String> = Vec::new();
+    let mut extra_loader_game_args: Vec<String> = Vec::new();
+    let mut loader_version_name = profile.minecraft_version.clone();
     match profile.loader {
         ModLoader::Fabric => {
             emit_progress(
@@ -445,14 +448,26 @@ pub async fn launch_profile(
         }
         ModLoader::Vanilla => {}
         ModLoader::NeoForge | ModLoader::Forge => {
-            emit_log(
+            let installed = ensure_forge_or_neoforge_profile(
                 &app,
-                "system",
-                format!(
-                    "Note: {:?} installer processor support is queued; launching with base libraries if pre-installed.",
-                    profile.loader
-                ),
-            );
+                &client,
+                &paths,
+                &java_bin,
+                &profile,
+            )
+            .await?;
+            main_class = installed.main_class;
+            loader_version_name = installed.version_id;
+            for p in installed.classpath_jars {
+                if !classpath_entries.contains(&p) {
+                    classpath_entries.push(p);
+                }
+            }
+            for task in installed.lib_downloads {
+                lib_tasks.push(task);
+            }
+            extra_loader_jvm_args = installed.jvm_args;
+            extra_loader_game_args = installed.game_args;
         }
     }
 
@@ -573,7 +588,8 @@ pub async fn launch_profile(
         natives_netty.to_string_lossy()
     ));
     jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=0.1.3".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.2.0".to_string());
+    jvm_args.extend(extra_loader_jvm_args);
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);
     jvm_args.push(main_class);
@@ -582,7 +598,7 @@ pub async fn launch_profile(
         "--username".to_string(),
         account.username.clone(),
         "--version".to_string(),
-        profile.minecraft_version.clone(),
+        loader_version_name,
         "--gameDir".to_string(),
         instance_dir.to_string_lossy().to_string(),
         "--assetsDir".to_string(),
@@ -602,26 +618,39 @@ pub async fn launch_profile(
         "--height".to_string(),
         settings.height.to_string(),
     ];
+    game_args.extend(extra_loader_game_args);
 
     if settings.fullscreen {
         game_args.push("--fullscreen".to_string());
     }
 
-    let join_addr = profile
-        .quick_play_server
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            if profile.is_base && !settings.auto_join_server.trim().is_empty() {
-                Some(settings.auto_join_server.clone())
-            } else {
-                None
-            }
-        });
+    let join_addr = if settings.auto_join_enabled {
+        profile
+            .quick_play_server
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                if profile.is_base && !settings.auto_join_server.trim().is_empty() {
+                    Some(settings.auto_join_server.clone())
+                } else {
+                    None
+                }
+            })
+    } else {
+        None
+    };
 
     if let Some(server_addr) = join_addr {
-        game_args.push("--quickPlayMultiplayer".to_string());
-        game_args.push(server_addr.clone());
+        if uses_quick_play(&profile.minecraft_version) {
+            game_args.push("--quickPlayMultiplayer".to_string());
+            game_args.push(server_addr.clone());
+        } else {
+            let (host, port) = split_server_host_port(&server_addr);
+            game_args.push("--server".to_string());
+            game_args.push(host);
+            game_args.push("--port".to_string());
+            game_args.push(port.to_string());
+        }
         emit_log(
             &app,
             "system",
@@ -677,478 +706,304 @@ pub async fn launch_profile(
     Ok(())
 }
 
-fn resolve_official_minecraft_dir() -> Result<PathBuf, String> {
-    if cfg!(windows) {
-        let appdata = std::env::var("APPDATA")
-            .map_err(|_| "Could not locate %APPDATA% directory on Windows.".to_string())?;
-        Ok(PathBuf::from(appdata).join(".minecraft"))
-    } else if cfg!(target_os = "macos") {
-        let home = std::env::var("HOME")
-            .map_err(|_| "Could not locate HOME directory.".to_string())?;
-        Ok(PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("minecraft"))
-    } else {
-        let home = std::env::var("HOME")
-            .map_err(|_| "Could not locate HOME directory.".to_string())?;
-        Ok(PathBuf::from(home).join(".minecraft"))
+pub fn uses_quick_play(mc_version: &str) -> bool {
+    let parts: Vec<u32> = mc_version
+        .split('.')
+        .filter_map(|p| p.parse::<u32>().ok())
+        .collect();
+    match parts.as_slice() {
+        [major, ..] if *major >= 26 => true,
+        [1, minor, ..] if *minor >= 20 => true,
+        _ => false,
     }
 }
 
-pub async fn sync_and_open_official_launcher(
-    app: AppHandle,
-    client: Client,
-    paths: LauncherPaths,
-    settings: AppSettings,
-    profile_id: String,
-) -> Result<String, String> {
-    let profile: Profile = load_profile(&paths, &profile_id)?;
-    let instance_dir = paths.instance_dir(&profile.id);
-    ensure_instance_subdirs(&instance_dir)?;
-
-    let mc_dir = resolve_official_minecraft_dir()?;
-    fs::create_dir_all(&mc_dir)
-        .map_err(|e| format!("Failed to access official .minecraft folder: {e}"))?;
-
-    emit_progress(
-        &app,
-        "handoff",
-        format!("Preparing '{}' for Official Minecraft Launcher...", profile.name),
-        25,
-    );
-
-    let version_id = match profile.loader {
-        ModLoader::Fabric => {
-            let loader_ver = match &profile.loader_version {
-                Some(v) if !v.is_empty() => v.clone(),
-                _ => {
-                    let list_url = format!(
-                        "{FABRIC_META_URL}/versions/loader/{}",
-                        profile.minecraft_version
-                    );
-                    let list: Vec<FabricLoaderListItem> = client
-                        .get(&list_url)
-                        .send()
-                        .await
-                        .map_err(|e| format!("Failed to reach Fabric Meta API: {e}"))?
-                        .json()
-                        .await
-                        .map_err(|e| format!("Invalid Fabric loader list: {e}"))?;
-                    list.iter()
-                        .find(|i| i.loader.stable)
-                        .or_else(|| list.first())
-                        .map(|i| i.loader.version.clone())
-                        .ok_or_else(|| {
-                            format!(
-                                "No Fabric loader found for Minecraft {}.",
-                                profile.minecraft_version
-                            )
-                        })?
-                }
-            };
-
-            emit_progress(
-                &app,
-                "handoff",
-                format!(
-                    "Installing Fabric {loader_ver} ({}) into .minecraft...",
-                    profile.minecraft_version
-                ),
-                55,
-            );
-
-            let profile_url = format!(
-                "{FABRIC_META_URL}/versions/loader/{}/{}/profile/json",
-                profile.minecraft_version, loader_ver
-            );
-            let raw_json = client
-                .get(&profile_url)
-                .send()
-                .await
-                .map_err(|e| format!("Failed to fetch Fabric profile JSON: {e}"))?
-                .text()
-                .await
-                .map_err(|e| format!("Failed to read Fabric profile JSON: {e}"))?;
-
-            let parsed: serde_json::Value = serde_json::from_str(&raw_json)
-                .map_err(|e| format!("Invalid Fabric profile JSON: {e}"))?;
-            let id = parsed["id"]
-                .as_str()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("fabric-loader-{loader_ver}-{}", profile.minecraft_version));
-
-            let ver_dir = mc_dir.join("versions").join(&id);
-            fs::create_dir_all(&ver_dir)
-                .map_err(|e| format!("Failed to create version folder in .minecraft: {e}"))?;
-            write_atomic(&ver_dir.join(format!("{id}.json")), raw_json.as_bytes())?;
-            id
+fn split_server_host_port(addr: &str) -> (String, u16) {
+    if let Some((host, port_str)) = addr.rsplit_once(':') {
+        if let Ok(port) = port_str.parse::<u16>() {
+            return (host.to_string(), port);
         }
-        _ => profile.minecraft_version.clone(),
-    };
-
-    emit_progress(
-        &app,
-        "handoff",
-        "Registering installation in Official Minecraft Launcher...",
-        80,
-    );
-
-    let profiles_file = mc_dir.join("launcher_profiles.json");
-    let mut root: serde_json::Value = if profiles_file.exists() {
-        let raw = fs::read_to_string(&profiles_file).unwrap_or_default();
-        serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({ "profiles": {}, "version": 3 }))
-    } else {
-        serde_json::json!({ "profiles": {}, "version": 3 })
-    };
-
-    if !root["profiles"].is_object() {
-        root["profiles"] = serde_json::json!({});
     }
-
-    let ram_mb = profile.ram_mb.unwrap_or(settings.ram_mb);
-    let java_args = if settings.use_zgc {
-        format!("-Xmx{ram_mb}M -XX:+UseZGC")
-    } else {
-        format!("-Xmx{ram_mb}M")
-    };
-
-    let now_iso = chrono::Utc::now().to_rfc3339();
-    let entry_key = format!("villagemc-{}", profile.id);
-    root["profiles"][&entry_key] = serde_json::json!({
-        "name": profile.name,
-        "type": "custom",
-        "created": now_iso,
-        "lastUsed": now_iso,
-        "icon": "Furnace",
-        "lastVersionId": version_id,
-        "gameDir": instance_dir.to_string_lossy().to_string(),
-        "javaArgs": java_args,
-        "resolution": {
-            "width": settings.width,
-            "height": settings.height
-        }
-    });
-
-    let serialized = serde_json::to_string_pretty(&root)
-        .map_err(|e| format!("Failed to serialize launcher_profiles.json: {e}"))?;
-    write_atomic(&profiles_file, serialized.as_bytes())?;
-
-    emit_progress(
-        &app,
-        "handoff",
-        "Opening Official Minecraft Launcher...",
-        95,
-    );
-
-    let launched = spawn_official_minecraft_launcher();
-    emit_progress(
-        &app,
-        "handoff",
-        format!(
-            "Synced '{}' to Official Minecraft Launcher!",
-            profile.name
-        ),
-        100,
-    );
-
-    if launched {
-        Ok(format!(
-            "Synced '{}' (with all mods & shaders) into Official Minecraft Launcher and opened it! Select '{}' and hit Play.",
-            profile.name, profile.name
-        ))
-    } else {
-        Ok(format!(
-            "Synced '{}' into .minecraft/launcher_profiles.json! Open the Official Minecraft Launcher, select '{}', and hit Play.",
-            profile.name, profile.name
-        ))
-    }
+    (addr.to_string(), 25565)
 }
 
-fn spawn_official_minecraft_launcher() -> bool {
-    #[cfg(windows)]
-    {
-        // Try modern Windows 10/11 Microsoft Store Minecraft Launcher first
-        if std::process::Command::new("cmd")
-            .args([
-                "/C",
-                "start",
-                "",
-                "shell:AppsFolder\\Microsoft.4297127D64EC6_8wekyb3d8bbwe!Minecraft",
-            ])
-            .spawn()
-            .is_ok()
-        {
-            return true;
-        }
-        // Fallback to legacy Win32 installer location
-        for candidate in [
-            r"C:\Program Files (x86)\Minecraft Launcher\MinecraftLauncher.exe",
-            r"C:\Program Files\Minecraft Launcher\MinecraftLauncher.exe",
-        ] {
-            if Path::new(candidate).exists() && std::process::Command::new(candidate).spawn().is_ok()
-            {
-                return true;
+struct InstalledLoaderData {
+    version_id: String,
+    main_class: String,
+    classpath_jars: Vec<PathBuf>,
+    lib_downloads: Vec<(String, PathBuf, Option<String>)>,
+    jvm_args: Vec<String>,
+    game_args: Vec<String>,
+}
+
+async fn resolve_forge_version(client: &Client, mc_version: &str) -> Result<String, String> {
+    let resp: serde_json::Value = client
+        .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Forge promotions API: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Forge promotions JSON: {e}"))?;
+
+    let promos = &resp["promos"];
+    let rec_key = format!("{mc_version}-recommended");
+    let lat_key = format!("{mc_version}-latest");
+    promos[&rec_key]
+        .as_str()
+        .or_else(|| promos[&lat_key].as_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("No Forge build found for Minecraft {mc_version}."))
+}
+
+async fn resolve_neoforge_version(client: &Client, mc_version: &str) -> Result<String, String> {
+    let resp: serde_json::Value = client
+        .get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge")
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach NeoForge Maven API: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid NeoForge versions JSON: {e}"))?;
+
+    let prefix = mc_version.strip_prefix("1.").unwrap_or(mc_version);
+    let versions = resp["versions"]
+        .as_array()
+        .ok_or_else(|| "Missing NeoForge versions list".to_string())?;
+
+    versions
+        .iter()
+        .rev()
+        .filter_map(|v| v.as_str())
+        .find(|v| v.starts_with(prefix) && !v.contains("beta"))
+        .or_else(|| {
+            versions
+                .iter()
+                .rev()
+                .filter_map(|v| v.as_str())
+                .find(|v| v.starts_with(prefix))
+        })
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("No NeoForge build found for Minecraft {mc_version}."))
+}
+
+async fn ensure_forge_or_neoforge_profile(
+    app: &AppHandle,
+    client: &Client,
+    paths: &LauncherPaths,
+    java_bin: &Path,
+    profile: &Profile,
+) -> Result<InstalledLoaderData, String> {
+    let is_neoforge = profile.loader == ModLoader::NeoForge;
+    let loader_name = if is_neoforge { "NeoForge" } else { "Forge" };
+
+    emit_progress(
+        app,
+        "loader",
+        format!("Resolving {loader_name} for Minecraft {}...", profile.minecraft_version),
+        46,
+    );
+
+    let loader_ver = match &profile.loader_version {
+        Some(v) if !v.trim().is_empty() => v.trim().to_string(),
+        _ => {
+            if is_neoforge {
+                resolve_neoforge_version(client, &profile.minecraft_version).await?
+            } else {
+                resolve_forge_version(client, &profile.minecraft_version).await?
             }
         }
-        false
-    }
-    #[cfg(not(windows))]
-    {
-        if std::process::Command::new("minecraft-launcher").spawn().is_ok() {
-            return true;
-        }
-        if std::process::Command::new("flatpak")
-            .args(["run", "com.mojang.Minecraft"])
-            .spawn()
-            .is_ok()
-        {
-            return true;
-        }
-        false
-    }
-}
+    };
 
-fn resolve_prism_data_dir() -> Result<PathBuf, String> {
-    if cfg!(windows) {
-        let appdata = std::env::var("APPDATA")
-            .map_err(|_| "Could not locate %APPDATA% on Windows.".to_string())?;
-        Ok(PathBuf::from(appdata).join("PrismLauncher"))
-    } else if cfg!(target_os = "macos") {
-        let home = std::env::var("HOME")
-            .map_err(|_| "Could not locate HOME directory.".to_string())?;
-        Ok(PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("PrismLauncher"))
+    let staging_dir = paths.root.join("loader-staging");
+    let staging_versions = staging_dir.join("versions");
+    let staging_libs = staging_dir.join("libraries");
+    let installers_dir = staging_dir.join("installers");
+    for d in [&staging_dir, &staging_versions, &staging_libs, &installers_dir] {
+        fs::create_dir_all(d).map_err(|e| format!("Failed creating loader staging dir: {e}"))?;
+    }
+
+    let dummy_profiles = staging_dir.join("launcher_profiles.json");
+    if !dummy_profiles.exists() {
+        write_atomic(
+            &dummy_profiles,
+            br#"{"profiles":{},"selectedProfile":"","version":3}"#,
+        )?;
+    }
+
+    let expected_id = if is_neoforge {
+        format!("neoforge-{loader_ver}")
     } else {
-        let home = std::env::var("HOME")
-            .map_err(|_| "Could not locate HOME directory.".to_string())?;
-        let flatpak = PathBuf::from(&home)
-            .join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
-        if flatpak.exists() {
-            return Ok(flatpak);
-        }
-        Ok(PathBuf::from(home).join(".local/share/PrismLauncher"))
-    }
-}
+        format!("{}-forge-{loader_ver}", profile.minecraft_version)
+    };
 
-pub async fn sync_and_open_prism_launcher(
-    app: AppHandle,
-    client: Client,
-    paths: LauncherPaths,
-    settings: AppSettings,
-    profile_id: String,
-) -> Result<String, String> {
-    let profile: Profile = load_profile(&paths, &profile_id)?;
-    let source_dir = paths.instance_dir(&profile.id);
-    ensure_instance_subdirs(&source_dir)?;
+    let version_json_path = find_installed_loader_json(&staging_versions, &expected_id, &loader_ver);
 
-    let prism_dir = resolve_prism_data_dir()?;
-    let instances_dir = prism_dir.join("instances");
-    fs::create_dir_all(&instances_dir)
-        .map_err(|e| format!("Failed to access PrismLauncher instances folder: {e}"))?;
-
-    emit_progress(
-        &app,
-        "prism",
-        format!("Preparing '{}' for Prism Launcher...", profile.name),
-        20,
-    );
-
-    // Resolve Fabric loader version if needed
-    let mut components: Vec<serde_json::Value> = vec![serde_json::json!({
-        "cachedName": "Minecraft",
-        "important": true,
-        "uid": "net.minecraft",
-        "version": profile.minecraft_version
-    })];
-
-    if profile.loader == ModLoader::Fabric {
-        let loader_ver = match &profile.loader_version {
-            Some(v) if !v.is_empty() => v.clone(),
-            _ => {
-                let list_url = format!(
-                    "{FABRIC_META_URL}/versions/loader/{}",
-                    profile.minecraft_version
-                );
-                let list: Vec<FabricLoaderListItem> = client
-                    .get(&list_url)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Failed to reach Fabric Meta API: {e}"))?
-                    .json()
-                    .await
-                    .map_err(|e| format!("Invalid Fabric loader list: {e}"))?;
-                list.iter()
-                    .find(|i| i.loader.stable)
-                    .or_else(|| list.first())
-                    .map(|i| i.loader.version.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "No Fabric loader found for Minecraft {}.",
-                            profile.minecraft_version
-                        )
-                    })?
-            }
+    let version_json_path = if let Some(existing) = version_json_path {
+        existing
+    } else {
+        let installer_url = if is_neoforge {
+            format!(
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/{loader_ver}/neoforge-{loader_ver}-installer.jar"
+            )
+        } else {
+            format!(
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/{}-{loader_ver}/forge-{}-{loader_ver}-installer.jar",
+                profile.minecraft_version, profile.minecraft_version
+            )
         };
 
-        components.push(serde_json::json!({
-            "cachedName": "Fabric Loader",
-            "uid": "net.fabricmc.fabric-loader",
-            "version": loader_ver
-        }));
-    }
+        let installer_jar = installers_dir.join(format!("{expected_id}-installer.jar"));
+        emit_progress(
+            app,
+            "loader",
+            format!("Downloading {loader_name} {loader_ver} installer..."),
+            50,
+        );
+        download_verified(client, &installer_url, &installer_jar, None).await?;
 
-    let safe_folder: String = profile
-        .id
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
-        .collect();
-    let prism_inst_dir = instances_dir.join(&safe_folder);
-    let prism_mc_dir = prism_inst_dir.join(".minecraft");
-    ensure_instance_subdirs(&prism_mc_dir)?;
+        emit_progress(
+            app,
+            "loader",
+            format!("Running {loader_name} {loader_ver} installer (one-time setup)..."),
+            54,
+        );
+        emit_log(
+            app,
+            "system",
+            format!("Running {loader_name} {loader_ver} --installClient (one-time)..."),
+        );
 
-    emit_progress(
-        &app,
-        "prism",
-        "Syncing mods, shaders & resource packs into Prism instance...",
-        55,
-    );
+        let output = Command::new(java_bin)
+            .args([
+                "-jar",
+                &installer_jar.to_string_lossy(),
+                "--installClient",
+                &staging_dir.to_string_lossy(),
+            ])
+            .current_dir(&staging_dir)
+            .output()
+            .await
+            .map_err(|e| format!("Failed running {loader_name} installer: {e}"))?;
 
-    for folder in ["mods", "shaderpacks", "resourcepacks"] {
-        let src = source_dir.join(folder);
-        let dst = prism_mc_dir.join(folder);
-        if profile.is_base && folder == "mods" && dst.exists() {
-            let _ = fs::remove_dir_all(&dst);
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Err(format!(
+                "{loader_name} installer failed ({}): {} {}",
+                output.status,
+                stderr.chars().take(300).collect::<String>(),
+                stdout.chars().take(300).collect::<String>()
+            ));
         }
-        let _ = crate::profiles::copy_dir_recursive(&src, &dst);
-    }
 
-    let ram_mb = profile.ram_mb.unwrap_or(settings.ram_mb);
-    let join_addr = profile
-        .quick_play_server
-        .clone()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            if profile.is_base && !settings.auto_join_server.trim().is_empty() {
-                Some(settings.auto_join_server.clone())
-            } else {
-                None
+        find_installed_loader_json(&staging_versions, &expected_id, &loader_ver).ok_or_else(|| {
+            format!(
+                "{loader_name} installer completed, but version profile JSON for '{expected_id}' was not found."
+            )
+        })?
+    };
+
+    let raw = fs::read_to_string(&version_json_path)
+        .map_err(|e| format!("Failed reading {loader_name} profile JSON: {e}"))?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid {loader_name} profile JSON: {e}"))?;
+
+    let version_id = parsed["id"]
+        .as_str()
+        .unwrap_or(&expected_id)
+        .to_string();
+    let main_class = parsed["mainClass"]
+        .as_str()
+        .ok_or_else(|| format!("Missing mainClass in {loader_name} profile JSON"))?
+        .to_string();
+
+    let mut classpath_jars: Vec<PathBuf> = Vec::new();
+    let mut lib_downloads: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+
+    if let Some(libs) = parsed["libraries"].as_array() {
+        for lib in libs {
+            let name = lib["name"].as_str().unwrap_or("");
+            let artifact = &lib["downloads"]["artifact"];
+            let rel_path = artifact["path"]
+                .as_str()
+                .map(|s| s.to_string())
+                .or_else(|| maven_coord_to_path(name));
+            let Some(rel) = rel_path else {
+                continue;
+            };
+            let staged = staging_libs.join(&rel);
+            if staged.exists() {
+                classpath_jars.push(staged);
+                continue;
             }
-        });
-
-    let mut cfg = format!(
-        "[General]\n\
-         ConfigVersion=1.2\n\
-         InstanceType=OneSix\n\
-         name={}\n\
-         OverrideMemory=true\n\
-         MinMemAlloc={}\n\
-         MaxMemAlloc={}\n\
-         OverrideJavaArgs={}\n\
-         JvmArgs={}\n",
-        profile.name,
-        (ram_mb / 2).max(1024),
-        ram_mb,
-        if settings.use_zgc { "true" } else { "false" },
-        if settings.use_zgc { "-XX:+UseZGC" } else { "" }
-    );
-
-    if let Some(addr) = &join_addr {
-        cfg.push_str(&format!(
-            "JoinServerOnLaunch=true\nJoinServerOnLaunchAddress={addr}\n"
-        ));
+            if let Some(url) = artifact["url"].as_str().filter(|u| !u.trim().is_empty()) {
+                let sha1 = artifact["sha1"].as_str().map(|s| s.to_string());
+                classpath_jars.push(staged.clone());
+                lib_downloads.push((url.to_string(), staged, sha1));
+            }
+        }
     }
 
-    write_atomic(&prism_inst_dir.join("instance.cfg"), cfg.as_bytes())?;
+    let cp_sep = if cfg!(windows) { ";" } else { ":" };
+    let lib_dir_str = staging_libs.to_string_lossy().to_string();
+    let replace_vars = |s: &str| -> String {
+        s.replace("${library_directory}", &lib_dir_str)
+            .replace("${classpath_separator}", cp_sep)
+            .replace("${version_name}", &version_id)
+    };
 
-    let mmc_pack = serde_json::json!({
-        "components": components,
-        "formatVersion": 1
-    });
-    let mmc_bytes = serde_json::to_vec_pretty(&mmc_pack)
-        .map_err(|e| format!("Failed to serialize mmc-pack.json: {e}"))?;
-    write_atomic(&prism_inst_dir.join("mmc-pack.json"), &mmc_bytes)?;
-
-    emit_progress(
-        &app,
-        "prism",
-        format!("Launching '{}' via Prism Launcher...", profile.name),
-        90,
-    );
-
-    let launched = spawn_prism_launcher(&safe_folder);
-    emit_progress(
-        &app,
-        "prism",
-        format!("Synced '{}' to Prism Launcher!", profile.name),
-        100,
-    );
-
-    if launched {
-        Ok(format!(
-            "Synced '{}' (mods, shaders & auto-join) and launched Prism Launcher!",
-            profile.name
-        ))
-    } else {
-        Ok(format!(
-            "Synced '{}' into Prism Launcher's instances folder! Open Prism Launcher and launch '{}'.",
-            profile.name, profile.name
-        ))
+    let mut jvm_args: Vec<String> = Vec::new();
+    if let Some(arr) = parsed["arguments"]["jvm"].as_array() {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                jvm_args.push(replace_vars(s));
+            }
+        }
     }
+
+    let mut game_args: Vec<String> = Vec::new();
+    if let Some(arr) = parsed["arguments"]["game"].as_array() {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                game_args.push(replace_vars(s));
+            }
+        }
+    }
+
+    Ok(InstalledLoaderData {
+        version_id,
+        main_class,
+        classpath_jars,
+        lib_downloads,
+        jvm_args,
+        game_args,
+    })
 }
 
-fn spawn_prism_launcher(instance_id: &str) -> bool {
-    #[cfg(windows)]
-    {
-        let mut candidates: Vec<PathBuf> = vec![
-            PathBuf::from(r"C:\Program Files\PrismLauncher\prismlauncher.exe"),
-            PathBuf::from(r"C:\Program Files (x86)\PrismLauncher\prismlauncher.exe"),
-        ];
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            candidates.insert(
-                0,
-                PathBuf::from(local)
-                    .join("Programs")
-                    .join("PrismLauncher")
-                    .join("prismlauncher.exe"),
-            );
-        }
-        for exe in candidates {
-            if exe.exists()
-                && std::process::Command::new(&exe)
-                    .args(["--launch", instance_id])
-                    .spawn()
-                    .is_ok()
-            {
-                return true;
+fn find_installed_loader_json(
+    versions_dir: &Path,
+    expected_id: &str,
+    loader_ver: &str,
+) -> Option<PathBuf> {
+    let direct = versions_dir
+        .join(expected_id)
+        .join(format!("{expected_id}.json"));
+    if direct.exists() {
+        return Some(direct);
+    }
+    if let Ok(entries) = fs::read_dir(versions_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.contains(loader_ver) {
+                let candidate = entry.path().join(format!("{fname}.json"));
+                if candidate.exists() {
+                    return Some(candidate);
+                }
             }
         }
-        std::process::Command::new("prismlauncher")
-            .args(["--launch", instance_id])
-            .spawn()
-            .is_ok()
     }
-    #[cfg(not(windows))]
-    {
-        if std::process::Command::new("prismlauncher")
-            .args(["--launch", instance_id])
-            .spawn()
-            .is_ok()
-        {
-            return true;
-        }
-        std::process::Command::new("flatpak")
-            .args([
-                "run",
-                "org.prismlauncher.PrismLauncher",
-                "--launch",
-                instance_id,
-            ])
-            .spawn()
-            .is_ok()
-    }
+    None
 }
 
 #[cfg(test)]
@@ -1165,5 +1020,14 @@ mod tests {
             maven_coord_to_path("org.lwjgl:lwjgl:3.3.3:natives-linux"),
             Some("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar".to_string())
         );
+    }
+
+    #[test]
+    fn selects_quick_play_or_legacy_server_args() {
+        assert!(uses_quick_play("26.3"));
+        assert!(uses_quick_play("1.21.4"));
+        assert!(uses_quick_play("1.20.1"));
+        assert!(!uses_quick_play("1.19.4"));
+        assert!(!uses_quick_play("1.18.2"));
     }
 }

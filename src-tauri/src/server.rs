@@ -1,6 +1,11 @@
-use crate::config::{DEFAULT_MC_VERSION, DEFAULT_SERVER_ADDRESS, MANIFEST_ENDPOINT, STATUS_ENDPOINT};
+use crate::config::{
+    DEFAULT_MC_VERSION, DEFAULT_SERVER_ADDRESS, MANIFEST_ENDPOINT, MODPACKS_ENDPOINT,
+    MODPACK_START_ENDPOINT, MODPACK_STOP_ENDPOINT, OVERVIEW_ENDPOINT, STATUS_ENDPOINT,
+    SWITCH_WORLD_ENDPOINT,
+};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -360,6 +365,194 @@ fn extract_motd(desc: &serde_json::Value) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerModpack {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub loader: String,
+    #[serde(default)]
+    pub loader_version: String,
+    #[serde(default)]
+    pub mc_version: String,
+    #[serde(default)]
+    pub ram: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default)]
+    pub mod_count: u32,
+    #[serde(default)]
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerModpacksResponse {
+    #[serde(default)]
+    pub modpacks: Vec<ServerModpack>,
+    #[serde(default)]
+    pub active_modpack_id: String,
+    #[serde(default)]
+    pub boot_state: String,
+    #[serde(default)]
+    pub boot_pack_name: String,
+    #[serde(default)]
+    pub boot_message: String,
+    #[serde(default = "default_modpack_port")]
+    pub modpack_port: u16,
+}
+
+fn default_modpack_port() -> u16 {
+    25569
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerCatalogMap {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub mc_version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkOverview {
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub active_map_id: String,
+    #[serde(default)]
+    pub active_world: String,
+    #[serde(default)]
+    pub uptime_seconds: u64,
+    #[serde(default)]
+    pub online_players: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub catalog: Vec<ServerCatalogMap>,
+    pub modpacks: ServerModpacksResponse,
+    #[serde(default)]
+    pub stats: serde_json::Value,
+}
+
+pub async fn fetch_server_modpacks(client: &Client) -> Result<ServerModpacksResponse, String> {
+    let resp = client
+        .get(MODPACKS_ENDPOINT)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach VillageMC modpacks endpoint: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "VillageMC modpacks endpoint returned HTTP {} (make sure the orchestrator has been restarted to load v0.2 routes).",
+            resp.status()
+        ));
+    }
+
+    resp.json::<ServerModpacksResponse>()
+        .await
+        .map_err(|e| format!("Invalid server modpacks JSON: {e}"))
+}
+
+pub async fn fetch_network_overview(client: &Client) -> Result<NetworkOverview, String> {
+    let resp = client
+        .get(OVERVIEW_ENDPOINT)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach VillageMC network overview: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "VillageMC overview endpoint returned HTTP {} (restart orchestrator to activate new /launcher/overview route).",
+            resp.status()
+        ));
+    }
+
+    resp.json::<NetworkOverview>()
+        .await
+        .map_err(|e| format!("Invalid network overview JSON: {e}"))
+}
+
+async fn post_mojang_authed(
+    client: &Client,
+    url: &str,
+    mc_access_token: &str,
+    body: serde_json::Value,
+) -> Result<String, String> {
+    let resp = client
+        .post(url)
+        .header("Authorization", format!("McToken {mc_access_token}"))
+        .json(&body)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("Request to VillageMC server failed: {e}"))?;
+
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(err) = val["error"].as_str() {
+                return Err(err.to_string());
+            }
+        }
+        return Err(format!("Server returned HTTP {status}: {text}"));
+    }
+
+    Ok(text)
+}
+
+pub async fn switch_server_world(
+    client: &Client,
+    mc_access_token: &str,
+    map_id: &str,
+) -> Result<String, String> {
+    post_mojang_authed(
+        client,
+        SWITCH_WORLD_ENDPOINT,
+        mc_access_token,
+        json!({ "map_id": map_id }),
+    )
+    .await?;
+    Ok(format!("Requested world switch to '{map_id}'!"))
+}
+
+pub async fn start_server_modpack(
+    client: &Client,
+    mc_access_token: &str,
+    pack_id: &str,
+) -> Result<String, String> {
+    post_mojang_authed(
+        client,
+        MODPACK_START_ENDPOINT,
+        mc_access_token,
+        json!({ "pack_id": pack_id }),
+    )
+    .await?;
+    Ok(format!("Starting server modpack '{pack_id}'!"))
+}
+
+pub async fn stop_server_modpack(
+    client: &Client,
+    mc_access_token: &str,
+) -> Result<String, String> {
+    post_mojang_authed(client, MODPACK_STOP_ENDPOINT, mc_access_token, json!({})).await?;
+    Ok("Stopped active server world/modpack.".to_string())
 }
 
 #[cfg(test)]

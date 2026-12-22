@@ -10,6 +10,7 @@ export interface AppSettings {
   ms_client_id: string;
   curseforge_api_key: string;
   auto_join_server: string;
+  auto_join_enabled: boolean;
   close_on_launch: boolean;
 }
 
@@ -147,4 +148,49 @@ export interface ModUpdateCandidate {
 export interface GameLogEvent {
   stream: "stdout" | "stderr" | "system" | string;
   line: string;
+}
+
+export interface ServerModpack {
+  id: string;
+  name: string;
+  version: string;
+  loader: string;
+  loader_version: string;
+  mc_version: string;
+  ram: string;
+  source: string;
+  project_id: string;
+  active: boolean;
+  mod_count: number;
+  installed: boolean;
+}
+
+export interface ServerModpacksResponse {
+  modpacks: ServerModpack[];
+  active_modpack_id: string;
+  boot_state: string;
+  boot_pack_name: string;
+  boot_message: string;
+  modpack_port: number;
+}
+
+export interface ServerCatalogMap {
+  id: string;
+  name: string;
+  category: string;
+  mc_version: string;
+  description: string;
+  engine: string;
+}
+
+export interface NetworkOverview {
+  state: string;
+  message: string;
+  active_map_id: string;
+  active_world: string;
+  uptime_seconds: number;
+  online_players: unknown[];
+  catalog: ServerCatalogMap[];
+  modpacks: ServerModpacksResponse;
+  stats: Record<string, unknown>;
 }

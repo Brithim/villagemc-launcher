@@ -1,11 +1,16 @@
-use crate::config::{recommended_java_major, write_atomic, LauncherPaths, BASE_PROFILE_ID};
+use crate::config::{
+    recommended_java_major, write_atomic, LauncherPaths, BASE_PROFILE_ID, DEFAULT_SERVER_ADDRESS,
+    MODPACKS_ENDPOINT,
+};
 use crate::java::emit_progress;
+use crate::minecraft::verify_sha1;
 use crate::profiles::{
     category_dir, ensure_instance_subdirs, load_profile, save_profile, slugify_id, ModLoader,
     Profile,
 };
-use crate::server::{fetch_curated_manifest, CuratedManifest};
+use crate::server::{fetch_curated_manifest, fetch_server_modpacks, CuratedManifest};
 use chrono::Utc;
+use futures_util::stream::{self, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -971,4 +976,198 @@ pub async fn apply_mod_updates(
 
     emit_progress(app, "mods", format!("Updated {updated} mod(s)!"), 100);
     Ok(updated)
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerPackFileEntry {
+    path: String,
+    sha1: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ServerPackFilesResponse {
+    files: Vec<ServerPackFileEntry>,
+}
+
+fn parse_ram_string_mb(ram: &str) -> u32 {
+    let trimmed = ram.trim().to_ascii_uppercase();
+    if let Some(g) = trimmed.strip_suffix('G') {
+        if let Ok(n) = g.trim().parse::<u32>() {
+            return (n * 1024).clamp(2048, 16384);
+        }
+    }
+    if let Some(m) = trimmed.strip_suffix('M') {
+        if let Ok(n) = m.trim().parse::<u32>() {
+            return n.clamp(2048, 16384);
+        }
+    }
+    8192
+}
+
+pub async fn install_server_modpack(
+    app: &AppHandle,
+    client: &Client,
+    paths: &LauncherPaths,
+    pack_id: &str,
+) -> Result<ModpackImportReport, String> {
+    emit_progress(app, "modpack", "Checking VillageMC server modpacks...", 5);
+    let server_resp = fetch_server_modpacks(client).await?;
+    let pack = server_resp
+        .modpacks
+        .iter()
+        .find(|m| m.id == pack_id)
+        .ok_or_else(|| format!("Server modpack '{pack_id}' not found on VillageMC."))?
+        .clone();
+
+    let server_addr = format!("{DEFAULT_SERVER_ADDRESS}:{}", server_resp.modpack_port);
+
+    // Hybrid path 1: Modrinth-hosted pack with project_id -> download from Modrinth CDN
+    if pack.source.eq_ignore_ascii_case("modrinth") && !pack.project_id.trim().is_empty() {
+        emit_progress(
+            app,
+            "modpack",
+            format!("Downloading '{}' from Modrinth...", pack.name),
+            12,
+        );
+        if let Ok(mut report) =
+            install_modrinth_modpack_by_id(app, client, paths, pack.project_id.trim()).await
+        {
+            report.profile.quick_play_server = Some(server_addr);
+            report.profile.ram_mb = Some(parse_ram_string_mb(&pack.ram));
+            save_profile(paths, &report.profile)?;
+            return Ok(report);
+        }
+    }
+
+    // Hybrid path 2: Stream exact mods & configs directly from VillageMC server
+    let loader = match pack.loader.to_ascii_lowercase().as_str() {
+        "fabric" => ModLoader::Fabric,
+        "neoforge" => ModLoader::NeoForge,
+        "forge" => ModLoader::Forge,
+        _ => ModLoader::Vanilla,
+    };
+
+    let mc_version = if pack.mc_version.trim().is_empty() {
+        "1.21.1".to_string()
+    } else {
+        pack.mc_version.trim().to_string()
+    };
+
+    let profile_id = format!("server-{}", pack.id);
+    let profile = Profile {
+        id: profile_id.clone(),
+        name: pack.name.clone(),
+        is_base: false,
+        java_major: recommended_java_major(&mc_version),
+        minecraft_version: mc_version,
+        loader,
+        loader_version: if pack.loader_version.trim().is_empty() {
+            None
+        } else {
+            Some(pack.loader_version.trim().to_string())
+        },
+        ram_mb: Some(parse_ram_string_mb(&pack.ram)),
+        quick_play_server: Some(server_addr),
+        description: format!(
+            "Synced from VillageMC Server ({} · {} mods).",
+            pack.loader, pack.mod_count
+        ),
+        source: format!("villagemc-server:{}", pack.source),
+        created_at: Utc::now(),
+    };
+
+    save_profile(paths, &profile)?;
+    let instance_dir = paths.instance_dir(&profile.id);
+    ensure_instance_subdirs(&instance_dir)?;
+
+    emit_progress(
+        app,
+        "modpack",
+        format!("Fetching file manifest for '{}'...", pack.name),
+        15,
+    );
+
+    let files_url = format!(
+        "{MODPACKS_ENDPOINT}/{}/files",
+        urlencoding::encode(&pack.id)
+    );
+    let files_resp: ServerPackFilesResponse = client
+        .get(&files_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching server modpack files: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid server modpack file list: {e}"))?;
+
+    let to_download: Vec<(String, std::path::PathBuf)> = files_resp
+        .files
+        .into_iter()
+        .filter_map(|entry| {
+            if entry.path.contains("..") {
+                return None;
+            }
+            let dest = instance_dir.join(&entry.path);
+            if verify_sha1(&dest, Some(&entry.sha1)) {
+                return None;
+            }
+            let url = format!(
+                "{MODPACKS_ENDPOINT}/{}/file?path={}",
+                urlencoding::encode(&pack.id),
+                urlencoding::encode(&entry.path)
+            );
+            Some((url, dest))
+        })
+        .collect();
+
+    let total = to_download.len();
+    if total > 0 {
+        emit_progress(
+            app,
+            "modpack",
+            format!("Syncing {total} files for '{}' from VillageMC...", pack.name),
+            30,
+        );
+
+        let completed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let results: Vec<Result<(), String>> = stream::iter(to_download)
+            .map(|(url, dest)| {
+                let c = client.clone();
+                let app_ref = app.clone();
+                let done_ref = completed.clone();
+                let pack_name = pack.name.clone();
+                async move {
+                    let res = download_file(&c, &url, &dest).await;
+                    let n = done_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    let pct = (30 + (n * 68 / total)) as u8;
+                    emit_progress(
+                        &app_ref,
+                        "modpack",
+                        format!("Downloading '{}' ({n}/{total})...", pack_name),
+                        pct.min(98),
+                    );
+                    res
+                }
+            })
+            .buffer_unordered(8)
+            .collect()
+            .await;
+
+        for r in results {
+            r?;
+        }
+    }
+
+    emit_progress(
+        app,
+        "modpack",
+        format!("'{}' is synced and ready to play!", profile.name),
+        100,
+    );
+
+    Ok(ModpackImportReport {
+        profile,
+        files_downloaded: total,
+        manual_downloads: vec![],
+    })
 }

@@ -15,8 +15,10 @@ import type {
   ModrinthHit,
   ModUpdateCandidate,
   NetworkLinks,
+  NetworkOverview,
   Profile,
   ProgressEvent,
+  ServerModpacksResponse,
   ServerStatus,
   SyncReport,
 } from "../types/launcher";
@@ -54,6 +56,7 @@ export const api = {
           ms_client_id: "",
           curseforge_api_key: "",
           auto_join_server: "play.villagemc.xyz",
+          auto_join_enabled: true,
           close_on_launch: false,
         }),
 
@@ -212,11 +215,22 @@ export const api = {
     updates: ModUpdateCandidate[]
   ): Promise<number> => invoke("apply_mod_updates", { profileId, updates }),
 
-  launchViaOfficialLauncher: (profileId: string): Promise<string> =>
-    invoke("launch_via_official_launcher", { profileId }),
+  getServerModpacks: (): Promise<ServerModpacksResponse> =>
+    invoke("get_server_modpacks"),
 
-  launchViaPrismLauncher: (profileId: string): Promise<string> =>
-    invoke("launch_via_prism_launcher", { profileId }),
+  getNetworkOverview: (): Promise<NetworkOverview> =>
+    invoke("get_network_overview"),
+
+  installServerModpack: (packId: string): Promise<ModpackImportReport> =>
+    invoke("install_server_modpack", { packId }),
+
+  switchServerWorld: (mapId: string): Promise<string> =>
+    invoke("switch_server_world", { mapId }),
+
+  startServerModpack: (packId: string): Promise<string> =>
+    invoke("start_server_modpack", { packId }),
+
+  stopServerModpack: (): Promise<string> => invoke("stop_server_modpack"),
 
   launchGame: (profileId: string): Promise<void> =>
     invoke("launch_game", { profileId }),
