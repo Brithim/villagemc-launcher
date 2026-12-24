@@ -406,6 +406,7 @@ pub async fn sync_base_profile(
     let mut installed = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut mod_warnings = 0usize;
     let mut expected_mod_files: HashSet<String> = HashSet::new();
 
     let total = manifest.entries.len().max(1);
@@ -456,17 +457,27 @@ pub async fn sync_base_profile(
                     } else {
                         match download_file(client, &file.url, &dest_path).await {
                             Ok(_) => installed.push(file.filename.clone()),
-                            Err(e) => warnings.push(format!("{}: {e}", entry.name)),
+                            Err(e) => {
+                                if category == "mods" {
+                                    mod_warnings += 1;
+                                }
+                                warnings.push(format!("{}: {e}", entry.name));
+                            }
                         }
                     }
                 }
             }
-            Err(e) => warnings.push(format!("{}: {e}", entry.name)),
+            Err(e) => {
+                if entry.kind == "mod" {
+                    mod_warnings += 1;
+                }
+                warnings.push(format!("{}: {e}", entry.name));
+            }
         }
     }
 
     // Prune stale jars from older MC versions (e.g. 26.3 jars after upgrading to 26.4.1)
-    if !expected_mod_files.is_empty() && warnings.is_empty() {
+    if !expected_mod_files.is_empty() && mod_warnings == 0 {
         if let Ok(mods_dir) = category_dir(paths, BASE_PROFILE_ID, "mods") {
             if let Ok(entries) = fs::read_dir(&mods_dir) {
                 for item in entries.flatten() {
