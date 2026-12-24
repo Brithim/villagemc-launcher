@@ -31,7 +31,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
 }) => {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
-  const [mcVersion, setMcVersion] = useState("26.3");
+  const [mcVersion, setMcVersion] = useState("26.4.1");
   const [loader, setLoader] = useState<ModLoader>("fabric");
   const [cloneFromBase, setCloneFromBase] = useState(true);
   const [quickPlay, setQuickPlay] = useState("play.villagemc.xyz");
@@ -374,7 +374,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               />
               <div>
                 <p className="text-xs font-semibold text-white">
-                  Clone from VillageMC Cozy Base (26.3 + Fabric + Iris)
+                  Clone from VillageMC Cozy Base (26.4.1 + Fabric + Iris)
                 </p>
                 <p className="text-[11px] text-slate-400">
                   Copies performance mods &amp; shaders so you can add your own

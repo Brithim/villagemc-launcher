@@ -120,7 +120,7 @@ export const PlayPage: React.FC<PlayPageProps> = ({
             </div>
             <p className="text-xs text-slate-400 mt-0.5 font-mono">
               {serverStatus?.address || "play.villagemc.xyz"} · MC{" "}
-              {serverStatus?.version || "26.3"}
+              {serverStatus?.version || "26.4.1"}
             </p>
           </div>
         </div>
@@ -179,17 +179,17 @@ export const PlayPage: React.FC<PlayPageProps> = ({
             </div>
 
             <h2 className="text-3xl font-extrabold tracking-tight text-white">
-              {activeProfile?.name || "VillageMC Cozy (26.3)"}
+              {activeProfile?.name || "VillageMC Cozy (26.4.1)"}
             </h2>
 
             <p className="text-sm text-slate-300 leading-relaxed">
               {activeProfile?.description ||
-                "Launch Minecraft 26.3 with Fabric, Sodium, Lithium, Iris Shaders, and Temurin Java 25, dropping straight into play.villagemc.xyz."}
+                "Launch Minecraft 26.4.1 with Fabric, Sodium, Lithium, Iris Shaders, and Temurin Java 25, dropping straight into play.villagemc.xyz."}
             </p>
 
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-300">
               <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 font-mono">
-                MC {activeProfile?.minecraft_version || "26.3"}
+                MC {activeProfile?.minecraft_version || "26.4.1"}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 capitalize">
                 {activeProfile?.loader || "fabric"}

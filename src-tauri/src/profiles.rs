@@ -54,17 +54,17 @@ pub struct CreateProfileRequest {
 pub fn default_base_profile() -> Profile {
     Profile {
         id: BASE_PROFILE_ID.to_string(),
-        name: "VillageMC Cozy (26.3)".to_string(),
+        name: format!("VillageMC Cozy ({DEFAULT_MC_VERSION})"),
         is_base: true,
         minecraft_version: DEFAULT_MC_VERSION.to_string(),
         loader: ModLoader::Fabric,
         loader_version: None,
-        java_major: 25,
+        java_major: recommended_java_major(DEFAULT_MC_VERSION),
         ram_mb: Some(6144),
         quick_play_server: Some(DEFAULT_SERVER_ADDRESS.to_string()),
-        description:
-            "Curated Fabric 26.3 profile with Sodium, Lithium, FerriteCore, Entity Culling & Iris Shaders. Auto-joins play.villagemc.xyz."
-                .to_string(),
+        description: format!(
+            "Curated Fabric {DEFAULT_MC_VERSION} profile with Sodium, Lithium, FerriteCore, Entity Culling & Iris Shaders. Auto-joins {DEFAULT_SERVER_ADDRESS}."
+        ),
         source: "villagemc-base".to_string(),
         created_at: Utc::now(),
     }
@@ -76,7 +76,16 @@ pub fn ensure_base_profile(paths: &LauncherPaths) -> Result<Profile, String> {
     let meta_path = dir.join("profile.json");
     if meta_path.exists() {
         if let Ok(raw) = fs::read_to_string(&meta_path) {
-            if let Ok(profile) = serde_json::from_str::<Profile>(&raw) {
+            if let Ok(mut profile) = serde_json::from_str::<Profile>(&raw) {
+                if profile.minecraft_version == "26.3" {
+                    profile.minecraft_version = DEFAULT_MC_VERSION.to_string();
+                    profile.name = format!("VillageMC Cozy ({DEFAULT_MC_VERSION})");
+                    profile.java_major = recommended_java_major(DEFAULT_MC_VERSION);
+                    profile.description = format!(
+                        "Curated Fabric {DEFAULT_MC_VERSION} profile with Sodium, Lithium, FerriteCore, Entity Culling & Iris Shaders. Auto-joins {DEFAULT_SERVER_ADDRESS}."
+                    );
+                    let _ = save_profile(paths, &profile);
+                }
                 return Ok(profile);
             }
         }

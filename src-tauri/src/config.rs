@@ -16,7 +16,7 @@ pub const MODPACK_START_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/mo
 pub const MODPACK_STOP_ENDPOINT: &str = "https://maps.villagemc.xyz/launcher/modpack/stop";
 
 pub const BASE_PROFILE_ID: &str = "villagemc-cozy-26-3";
-pub const DEFAULT_MC_VERSION: &str = "26.3";
+pub const DEFAULT_MC_VERSION: &str = "26.4.1";
 pub const DEFAULT_MS_CLIENT_ID: &str = "77155180-1609-476b-b461-7567b6a5159c";
 
 fn default_true() -> bool {

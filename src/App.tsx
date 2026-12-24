@@ -200,6 +200,7 @@ export const App: React.FC = () => {
     setSyncing(true);
     try {
       const report = await api.syncBaseProfile(true);
+      await refreshProfiles();
       if (report.warnings.length > 0) {
         notify(
           `Synced ${report.installed.length} file(s), ${report.warnings.length} note(s).`,

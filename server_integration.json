@@ -7,8 +7,8 @@
   "resource_packs_url": "https://packs.villagemc.xyz",
   "default_profile": {
     "id": "villagemc-cozy-26-3",
-    "name": "VillageMC Cozy (26.3)",
-    "minecraft_version": "26.3",
+    "name": "VillageMC Cozy (26.4.1)",
+    "minecraft_version": "26.4.1",
     "loader": "fabric",
     "java_major": 25,
     "recommended_ram_mb": 6144,

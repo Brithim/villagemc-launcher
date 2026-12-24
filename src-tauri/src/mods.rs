@@ -378,10 +378,35 @@ pub async fn sync_base_profile(
     include_optional_shaders: bool,
 ) -> Result<SyncReport, String> {
     let manifest: CuratedManifest = fetch_curated_manifest(client).await;
-    let base_profile = load_profile(paths, BASE_PROFILE_ID)?;
+    let mut base_profile = load_profile(paths, BASE_PROFILE_ID)?;
+
+    // Keep Base profile MC version, loader, name, and Java major in sync with live manifest
+    if !manifest.minecraft_version.trim().is_empty()
+        && base_profile.minecraft_version != manifest.minecraft_version
+    {
+        base_profile.minecraft_version = manifest.minecraft_version.clone();
+        base_profile.name = format!("VillageMC Cozy ({})", manifest.minecraft_version);
+        base_profile.java_major = recommended_java_major(&manifest.minecraft_version);
+        base_profile.description = format!(
+            "Curated {} {} profile with Sodium, Lithium, FerriteCore, Entity Culling & Iris Shaders. Auto-joins {}.",
+            manifest.loader, manifest.minecraft_version, manifest.server_address
+        );
+        base_profile.loader = match manifest.loader.to_ascii_lowercase().as_str() {
+            "neoforge" => ModLoader::NeoForge,
+            "forge" => ModLoader::Forge,
+            "vanilla" => ModLoader::Vanilla,
+            _ => ModLoader::Fabric,
+        };
+        if !manifest.server_address.trim().is_empty() {
+            base_profile.quick_play_server = Some(manifest.server_address.clone());
+        }
+        save_profile(paths, &base_profile)?;
+    }
+
     let mut installed = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
+    let mut expected_mod_files: HashSet<String> = HashSet::new();
 
     let total = manifest.entries.len().max(1);
     for (idx, entry) in manifest.entries.iter().enumerate() {
@@ -421,6 +446,9 @@ pub async fn sync_base_profile(
                         "resourcepack" => "resourcepacks",
                         _ => "mods",
                     };
+                    if category == "mods" {
+                        expected_mod_files.insert(file.filename.clone());
+                    }
                     let dest_dir = category_dir(paths, BASE_PROFILE_ID, category)?;
                     let dest_path = dest_dir.join(&file.filename);
                     if dest_path.exists() {
@@ -434,6 +462,24 @@ pub async fn sync_base_profile(
                 }
             }
             Err(e) => warnings.push(format!("{}: {e}", entry.name)),
+        }
+    }
+
+    // Prune stale jars from older MC versions (e.g. 26.3 jars after upgrading to 26.4.1)
+    if !expected_mod_files.is_empty() && warnings.is_empty() {
+        if let Ok(mods_dir) = category_dir(paths, BASE_PROFILE_ID, "mods") {
+            if let Ok(entries) = fs::read_dir(&mods_dir) {
+                for item in entries.flatten() {
+                    let p = item.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let fname = item.file_name().to_string_lossy().to_string();
+                    if fname.ends_with(".jar") && !expected_mod_files.contains(&fname) {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
         }
     }
 
