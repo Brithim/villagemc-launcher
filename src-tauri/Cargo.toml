@@ -1,6 +1,6 @@
 [package]
 name = "villagemc-launcher"
-version = "0.2.4"
+version = "0.3.0"
 description = "Custom desktop Minecraft launcher for VillageMC"
 authors = ["Domestix"]
 edition = "2021"

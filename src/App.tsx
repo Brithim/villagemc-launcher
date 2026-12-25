@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Sparkles, X, Loader2 } from "lucide-react";
 import { check as checkUpdate, type Update } from "@tauri-apps/plugin-updater";
-import { Sidebar, type NavTab } from "./components/Sidebar";
+import { TopNav, type NavTab } from "./components/TopNav";
+import { ActivityPill } from "./components/ActivityPill";
 import { LogDrawer } from "./components/LogDrawer";
 import { PlayPage } from "./pages/PlayPage";
 import { NetworkPage } from "./pages/NetworkPage";
@@ -238,44 +239,44 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen flex cozy-bg text-slate-100 overflow-hidden select-none">
-      <Sidebar
+    <div className="h-screen w-screen flex flex-col cozy-bg text-slate-100 overflow-hidden select-none">
+      <TopNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         account={account}
         onAccountChange={setAccount}
-        onOpenLogs={() => setLogsOpen((o) => !o)}
-        logCount={logs.length}
         onNotify={notify}
       />
 
-      <main className="flex-1 h-full overflow-y-auto p-6 md:p-8 pb-20">
+      <main className="flex-1 overflow-y-auto">
         {/* Startup Auto-Update Banner */}
         {availableUpdate && (
-          <div className="max-w-4xl mx-auto mb-5 glass-card rounded-2xl px-4 py-3 border border-cherry/40 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs">
-              <Sparkles className="w-4 h-4 text-cherry shrink-0" />
-              <span className="text-white font-semibold">
-                VillageMC Launcher v{availableUpdate.version} is ready!
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleInstallBannerUpdate}
-                disabled={installingUpdate}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cherry text-slate-950 text-xs font-bold hover:brightness-110 disabled:opacity-60"
-              >
-                {installingUpdate && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                )}
-                {installingUpdate ? "Updating..." : "Install Update"}
-              </button>
-              <button
-                onClick={() => setAvailableUpdate(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
+          <div className="max-w-6xl mx-auto px-6 pt-4">
+            <div className="glass-card rounded-2xl px-4 py-3 border border-cherry/40 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <Sparkles className="w-4 h-4 text-cherry shrink-0" />
+                <span className="text-white font-semibold">
+                  VillageMC Launcher v{availableUpdate.version} is ready!
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleInstallBannerUpdate}
+                  disabled={installingUpdate}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cherry text-slate-950 text-xs font-bold hover:brightness-110 disabled:opacity-60"
+                >
+                  {installingUpdate && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  {installingUpdate ? "Updating..." : "Install Update"}
+                </button>
+                <button
+                  onClick={() => setAvailableUpdate(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -303,53 +304,64 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeTab === "network" && (
-          <NetworkPage
-            account={account}
-            profiles={profiles}
-            onRefreshProfiles={refreshProfiles}
-            onSelectProfile={handleSelectProfile}
-            onGoToPlay={() => setActiveTab("play")}
-            progress={progress}
-            onNotify={notify}
-          />
-        )}
+        {activeTab !== "play" && (
+          <div className="p-6 md:p-8 pb-24">
+            {activeTab === "network" && (
+              <NetworkPage
+                account={account}
+                profiles={profiles}
+                onRefreshProfiles={refreshProfiles}
+                onSelectProfile={handleSelectProfile}
+                onGoToPlay={() => setActiveTab("play")}
+                progress={progress}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === "profiles" && (
-          <ProfilesPage
-            profiles={profiles}
-            activeProfileId={activeProfile?.id || ""}
-            onSelectProfile={handleSelectProfile}
-            onRefreshProfiles={refreshProfiles}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === "profiles" && (
+              <ProfilesPage
+                profiles={profiles}
+                activeProfileId={activeProfile?.id || ""}
+                onSelectProfile={handleSelectProfile}
+                onRefreshProfiles={refreshProfiles}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === "mods" && (
-          <ModsPage
-            profiles={profiles}
-            activeProfile={activeProfile}
-            onSelectProfile={handleSelectProfile}
-            onSyncBase={handleSyncBase}
-            syncing={syncing}
-            onGoToProfiles={() => setActiveTab("profiles")}
-            onNotify={notify}
-          />
-        )}
+            {activeTab === "mods" && (
+              <ModsPage
+                profiles={profiles}
+                activeProfile={activeProfile}
+                onSelectProfile={handleSelectProfile}
+                onSyncBase={handleSyncBase}
+                syncing={syncing}
+                onGoToProfiles={() => setActiveTab("profiles")}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === "settings" && settings && (
-          <SettingsPage
-            settings={settings}
-            onSaveSettings={handleSaveSettings}
-            onNotify={notify}
-          />
+            {activeTab === "settings" && settings && (
+              <SettingsPage
+                settings={settings}
+                onSaveSettings={handleSaveSettings}
+                onNotify={notify}
+              />
+            )}
+          </div>
         )}
       </main>
+
+      {/* Persistent Floating Activity & Console Pill */}
+      <ActivityPill
+        progress={progress}
+        logCount={logs.length}
+        onToggleLogs={() => setLogsOpen((o) => !o)}
+      />
 
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl text-xs font-semibold shadow-2xl backdrop-blur-xl border ${
+          className={`fixed top-20 right-5 z-50 max-w-sm px-4 py-3 rounded-2xl text-xs font-semibold shadow-2xl backdrop-blur-xl border ${
             toast.tone === "error"
               ? "bg-rose-950/90 border-rose-500/40 text-rose-100"
               : toast.tone === "success"

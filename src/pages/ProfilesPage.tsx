@@ -180,79 +180,91 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
         </div>
       </div>
 
-      {/* Profiles Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Profiles Poster Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
         {profiles.map((p) => {
           const isActive = p.id === activeProfileId;
+          const lower = `${p.id} ${p.name} ${p.source}`.toLowerCase();
+          const art =
+            lower.includes("vault") ||
+            p.loader === "forge" ||
+            p.loader === "neoforge"
+              ? "/art/vault-poster.jpg"
+              : "/art/cozy-hero.jpg";
+
           return (
             <div
               key={p.id}
               onClick={() => onSelectProfile(p.id)}
-              className={`cursor-pointer glass-card rounded-2xl p-4 space-y-3 transition border ${
+              className={`poster-card group relative aspect-[3/4] rounded-2xl overflow-hidden cursor-pointer border ${
                 isActive
-                  ? "border-cherry/50 ring-1 ring-cherry/30"
-                  : "border-white/10 hover:border-white/25"
+                  ? "border-cherry shadow-cherry ring-1 ring-cherry/40"
+                  : "border-white/10 hover:border-white/30"
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-bold text-white">{p.name}</h3>
-                    {p.is_base && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cherry/15 text-cherry text-[10px] font-semibold border border-cherry/30">
-                        <Lock className="w-2.5 h-2.5" />
-                        Base
-                      </span>
-                    )}
-                    {isActive && (
-                      <CheckCircle2 className="w-4 h-4 text-emerald" />
+              <img
+                src={art}
+                alt={p.name}
+                className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090c12] via-[#090c12]/50 to-transparent" />
+
+              <div className="relative z-10 h-full p-3.5 flex flex-col justify-between">
+                <div className="flex items-start justify-between gap-1">
+                  {p.is_base ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cherry/20 backdrop-blur-md text-cherry text-[10px] font-bold border border-cherry/40">
+                      <Lock className="w-2.5 h-2.5" />
+                      Base
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-950/75 backdrop-blur-md text-sky text-[10px] font-semibold capitalize border border-white/15">
+                      {p.loader}
+                    </span>
+                  )}
+
+                  <div
+                    className="flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      onClick={async () => {
+                        await api.openInstanceFolder(p.id);
+                      }}
+                      className="p-1.5 rounded-lg bg-slate-950/70 text-slate-300 hover:text-white hover:bg-slate-900"
+                      title="Open instance folder"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                    </button>
+                    {!p.is_base && (
+                      <button
+                        onClick={() => handleDelete(p)}
+                        className="p-1.5 rounded-lg bg-slate-950/70 text-slate-300 hover:text-rose-400 hover:bg-rose-950/80"
+                        title="Delete profile"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
-                    {p.description}
-                  </p>
                 </div>
 
-                <div
-                  className="flex items-center gap-1"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    onClick={async () => {
-                      await api.openInstanceFolder(p.id);
-                    }}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
-                    title="Open instance folder"
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                  </button>
-                  {!p.is_base && (
-                    <button
-                      onClick={() => handleDelete(p)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
-                      title="Delete profile"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="font-display text-sm font-bold text-white leading-tight line-clamp-2">
+                      {p.name}
+                    </h3>
+                    {isActive && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald shrink-0" />
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
+                      MC {p.minecraft_version}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-amber">
+                      Java {p.java_major}
+                    </span>
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="px-2 py-0.5 rounded-md bg-white/5 text-slate-200 font-mono">
-                  MC {p.minecraft_version}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-white/5 text-sky capitalize">
-                  {p.loader}
-                </span>
-                <span className="px-2 py-0.5 rounded-md bg-white/5 text-amber">
-                  Java {p.java_major}
-                </span>
-                {p.quick_play_server && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald/10 text-emerald font-mono">
-                    {p.quick_play_server}
-                  </span>
-                )}
               </div>
             </div>
           );
