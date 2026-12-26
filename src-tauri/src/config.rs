@@ -45,6 +45,9 @@ impl Default for AppSettings {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(DEFAULT_MS_CLIENT_ID)
             .to_string();
+        let bundled_cf_key = option_env!("VILLAGEMC_CF_API_KEY")
+            .unwrap_or("")
+            .to_string();
         Self {
             ram_mb: 6144,
             use_zgc: false,
@@ -53,7 +56,7 @@ impl Default for AppSettings {
             fullscreen: false,
             active_profile_id: BASE_PROFILE_ID.to_string(),
             ms_client_id: bundled_client_id,
-            curseforge_api_key: String::new(),
+            curseforge_api_key: bundled_cf_key,
             auto_join_server: DEFAULT_SERVER_ADDRESS.to_string(),
             auto_join_enabled: true,
             close_on_launch: false,
@@ -123,6 +126,13 @@ impl LauncherPaths {
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or(DEFAULT_MS_CLIENT_ID)
                         .to_string();
+                }
+                if parsed.curseforge_api_key.trim().is_empty() {
+                    if let Some(cf) = option_env!("VILLAGEMC_CF_API_KEY") {
+                        if !cf.trim().is_empty() {
+                            parsed.curseforge_api_key = cf.to_string();
+                        }
+                    }
                 }
                 return parsed;
             }

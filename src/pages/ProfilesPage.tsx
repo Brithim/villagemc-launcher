@@ -40,6 +40,9 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   // Modpack Loader state
   const [importingArchive, setImportingArchive] = useState(false);
   const [packQuery, setPackQuery] = useState("");
+  const [packSource, setPackSource] = useState<
+    "all" | "modrinth" | "curseforge"
+  >("all");
   const [packResults, setPackResults] = useState<ModrinthHit[]>([]);
   const [searchingPacks, setSearchingPacks] = useState(false);
   const [installingPackId, setInstallingPackId] = useState<string | null>(null);
@@ -116,7 +119,13 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
     e.preventDefault();
     setSearchingPacks(true);
     try {
-      const hits = await api.searchModrinth(packQuery, "modpack");
+      const hits = await api.searchModrinth(
+        packQuery,
+        "modpack",
+        undefined,
+        undefined,
+        packSource
+      );
       setPackResults(hits);
     } catch (err) {
       onNotify(String(err), "error");
@@ -128,7 +137,10 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
   const installPack = async (hit: ModrinthHit) => {
     setInstallingPackId(hit.project_id);
     try {
-      const report = await api.installModrinthModpack(hit.project_id);
+      const report = await api.installModrinthModpack(
+        hit.project_id,
+        hit.source
+      );
       await onRefreshProfiles();
       onSelectProfile(report.profile.id);
       onNotify(
@@ -271,18 +283,45 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
         })}
       </div>
 
-      {/* Modrinth Modpack Browser */}
+      {/* Unified Modrinth & CurseForge Modpack Browser */}
       <div className="glass-card rounded-3xl p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Package className="w-5 h-5 text-sky" />
-          <div>
-            <h3 className="text-sm font-bold text-white">
-              Modrinth Modpack Browser
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              Search and install complete Fabric, NeoForge, or Forge modpacks as
-              isolated profiles.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Package className="w-5 h-5 text-sky" />
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                Modrinth &amp; CurseForge Modpack Browser
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                Search and install complete Fabric, NeoForge, or Forge modpacks
+                as isolated profiles.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-white/10">
+            {(
+              [
+                ["all", "All"],
+                ["modrinth", "Modrinth"],
+                ["curseforge", "CurseForge"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setPackSource(val)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  packSource === val
+                    ? val === "curseforge"
+                      ? "bg-amber/20 text-amber"
+                      : "bg-emerald/20 text-emerald"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -293,7 +332,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               type="text"
               value={packQuery}
               onChange={(e) => setPackQuery(e.target.value)}
-              placeholder="Search Modrinth modpacks (e.g. Fabulously Optimized, Cobblemon, Better MC)..."
+              placeholder="Search Modrinth & CurseForge modpacks (e.g. Vault Hunters, RLCraft, Better MC, Cobblemon)..."
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky/50"
             />
           </div>
@@ -310,7 +349,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-1">
             {packResults.map((hit) => (
               <div
-                key={hit.project_id}
+                key={`${hit.source || "modrinth"}-${hit.project_id}`}
                 className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -326,9 +365,20 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
                     </div>
                   )}
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-white truncate">
-                      {hit.title}
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-bold text-white truncate">
+                        {hit.title}
+                      </p>
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                          hit.source === "curseforge"
+                            ? "bg-amber/15 text-amber"
+                            : "bg-emerald/15 text-emerald"
+                        }`}
+                      >
+                        {hit.source === "curseforge" ? "CF" : "MR"}
+                      </span>
+                    </div>
                     <p className="text-[11px] text-slate-400 truncate">
                       {hit.description}
                     </p>

@@ -46,6 +46,9 @@ export const ModsPage: React.FC<ModsPageProps> = ({
   const [tab, setTab] = useState<ModsTab>("installed");
   const [items, setItems] = useState<InstalledContent[]>([]);
   const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<
+    "all" | "modrinth" | "curseforge"
+  >("all");
   const [results, setResults] = useState<ModrinthHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -145,7 +148,8 @@ export const ModsPage: React.FC<ModsPageProps> = ({
         query,
         projectType,
         projectType === "mod" ? activeProfile.minecraft_version : undefined,
-        projectType === "mod" ? activeProfile.loader : undefined
+        projectType === "mod" ? activeProfile.loader : undefined,
+        sourceFilter
       );
       setResults(hits);
     } catch (err) {
@@ -168,7 +172,8 @@ export const ModsPage: React.FC<ModsPageProps> = ({
       const installed = await api.installModrinthProject(
         activeProfile.id,
         hit.project_id,
-        projectType
+        projectType,
+        hit.source
       );
       await refreshInstalled();
       onNotify(
@@ -418,19 +423,43 @@ export const ModsPage: React.FC<ModsPageProps> = ({
       )}
 
       {tab !== "installed" && (
-        <form onSubmit={handleSearch} className="flex gap-2">
-          <div className="relative flex-1">
+        <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-white/10">
+            {(
+              [
+                ["all", "All"],
+                ["modrinth", "Modrinth"],
+                ["curseforge", "CurseForge"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setSourceFilter(val)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                  sourceFilter === val
+                    ? val === "curseforge"
+                      ? "bg-amber/20 text-amber"
+                      : "bg-emerald/20 text-emerald"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search Modrinth ${
+              placeholder={`Search Modrinth & CurseForge ${
                 tab === "shaders"
                   ? "shaders (e.g. Complementary, BSL)"
                   : tab === "resourcepacks"
                   ? "resource packs"
-                  : `mods for MC ${activeProfile?.minecraft_version || "26.3"} (${
+                  : `mods for MC ${activeProfile?.minecraft_version || "26.4.1"} (${
                       activeProfile?.loader || "fabric"
                     })`
               }...`}
@@ -447,12 +476,12 @@ export const ModsPage: React.FC<ModsPageProps> = ({
         </form>
       )}
 
-      {/* Modrinth Search Results */}
+      {/* Search Results */}
       {tab !== "installed" && results.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {results.map((hit) => (
             <div
-              key={hit.project_id}
+              key={`${hit.source || "modrinth"}-${hit.project_id}`}
               className="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-3"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -468,9 +497,20 @@ export const ModsPage: React.FC<ModsPageProps> = ({
                   </div>
                 )}
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-white truncate">
-                    {hit.title}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-bold text-white truncate">
+                      {hit.title}
+                    </p>
+                    <span
+                      className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        hit.source === "curseforge"
+                          ? "bg-amber/15 text-amber"
+                          : "bg-emerald/15 text-emerald"
+                      }`}
+                    >
+                      {hit.source === "curseforge" ? "CF" : "MR"}
+                    </span>
+                  </div>
                   <p className="text-[11px] text-slate-400 truncate">
                     {hit.description}
                   </p>

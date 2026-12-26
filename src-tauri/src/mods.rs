@@ -22,7 +22,12 @@ use std::path::Path;
 use tauri::AppHandle;
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
-const USER_AGENT: &str = "VillageMC-Launcher/0.1.0 (https://villagemc.xyz)";
+const CURSEFORGE_API: &str = "https://api.curseforge.com/v1";
+const USER_AGENT: &str = "VillageMC-Launcher/0.3.2 (https://villagemc.xyz)";
+
+fn default_source_modrinth() -> String {
+    "modrinth".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModrinthHit {
@@ -34,6 +39,8 @@ pub struct ModrinthHit {
     pub downloads: u64,
     pub project_type: String,
     pub author: String,
+    #[serde(default = "default_source_modrinth")]
+    pub source: String, // "modrinth" | "curseforge"
 }
 
 #[derive(Debug, Deserialize)]
@@ -1227,4 +1234,357 @@ pub async fn install_server_modpack(
         files_downloaded: total,
         manual_downloads: vec![],
     })
+}
+
+fn curseforge_class_id(project_type: &str) -> u32 {
+    match project_type {
+        "modpack" => 4471,
+        "shader" => 6552,
+        "resourcepack" => 12,
+        _ => 6, // mods
+    }
+}
+
+fn curseforge_loader_type(loader: Option<&str>) -> Option<u32> {
+    match loader?.to_ascii_lowercase().as_str() {
+        "forge" => Some(1),
+        "fabric" => Some(4),
+        "neoforge" => Some(6),
+        _ => None,
+    }
+}
+
+pub async fn search_curseforge(
+    client: &Client,
+    cf_api_key: &str,
+    query: &str,
+    project_type: &str,
+    mc_version: Option<&str>,
+    loader: Option<&str>,
+) -> Result<Vec<ModrinthHit>, String> {
+    if cf_api_key.trim().is_empty() {
+        return Err(
+            "CurseForge API key is not configured yet. Add your key in Settings → Authentication & API Keys."
+                .to_string(),
+        );
+    }
+
+    let class_id = curseforge_class_id(project_type);
+    let mut url = format!(
+        "{CURSEFORGE_API}/mods/search?gameId=432&classId={class_id}&sortField=2&sortOrder=desc&pageSize=20"
+    );
+    if !query.trim().is_empty() {
+        url.push_str(&format!("&searchFilter={}", urlencoding::encode(query.trim())));
+    }
+    if project_type == "mod" {
+        if let Some(ver) = mc_version.filter(|v| !v.trim().is_empty()) {
+            url.push_str(&format!("&gameVersion={}", urlencoding::encode(ver.trim())));
+        }
+        if let Some(lt) = curseforge_loader_type(loader) {
+            url.push_str(&format!("&modLoaderType={lt}"));
+        }
+    }
+
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .header("x-api-key", cf_api_key.trim())
+        .send()
+        .await
+        .map_err(|e| format!("CurseForge search failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "CurseForge API returned HTTP {} (check your CurseForge API key in Settings).",
+            resp.status()
+        ));
+    }
+
+    let raw: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid CurseForge search JSON: {e}"))?;
+
+    let hits = raw["data"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_u64()?;
+                    let title = m["name"].as_str()?.to_string();
+                    let slug = m["slug"].as_str().unwrap_or("").to_string();
+                    let description = m["summary"].as_str().unwrap_or("").to_string();
+                    let icon_url = m["logo"]["thumbnailUrl"]
+                        .as_str()
+                        .or_else(|| m["logo"]["url"].as_str())
+                        .map(|s| s.to_string());
+                    let downloads = m["downloadCount"].as_u64().unwrap_or(0);
+                    let author = m["authors"]
+                        .as_array()
+                        .and_then(|a| a.first())
+                        .and_then(|a| a["name"].as_str())
+                        .unwrap_or("CurseForge")
+                        .to_string();
+                    Some(ModrinthHit {
+                        project_id: id.to_string(),
+                        slug,
+                        title,
+                        description,
+                        icon_url,
+                        downloads,
+                        project_type: project_type.to_string(),
+                        author,
+                        source: "curseforge".to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(hits)
+}
+
+pub async fn search_catalog(
+    client: &Client,
+    cf_api_key: &str,
+    query: &str,
+    project_type: &str,
+    source_filter: &str, // "all" | "modrinth" | "curseforge"
+    mc_version: Option<&str>,
+    loader: Option<&str>,
+) -> Result<Vec<ModrinthHit>, String> {
+    match source_filter {
+        "modrinth" => search_modrinth(client, query, project_type, mc_version, loader).await,
+        "curseforge" => {
+            search_curseforge(client, cf_api_key, query, project_type, mc_version, loader).await
+        }
+        _ => {
+            let (mr_res, cf_res) = tokio::join!(
+                search_modrinth(client, query, project_type, mc_version, loader),
+                search_curseforge(client, cf_api_key, query, project_type, mc_version, loader)
+            );
+            let mut combined: Vec<ModrinthHit> = Vec::new();
+            let mr_ok = match mr_res {
+                Ok(mut list) => {
+                    combined.append(&mut list);
+                    true
+                }
+                Err(_) => false,
+            };
+            if let Ok(mut cf_list) = cf_res {
+                combined.append(&mut cf_list);
+            } else if !mr_ok {
+                return Err("Both Modrinth and CurseForge searches failed.".to_string());
+            }
+            combined.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+            Ok(combined)
+        }
+    }
+}
+
+pub async fn install_curseforge_project(
+    app: &AppHandle,
+    client: &Client,
+    paths: &LauncherPaths,
+    cf_api_key: &str,
+    profile_id: &str,
+    mod_id: &str,
+    project_type: &str,
+) -> Result<Vec<String>, String> {
+    if cf_api_key.trim().is_empty() {
+        return Err(
+            "CurseForge API key is required to download CurseForge files. Add it in Settings."
+                .to_string(),
+        );
+    }
+
+    let profile = load_profile(paths, profile_id)?;
+    if profile.is_base && project_type == "mod" {
+        return Err(
+            "VillageMC Base profile mods are locked. Create a Custom Profile to install extra CurseForge mods!"
+                .to_string(),
+        );
+    }
+
+    let mut installed = Vec::new();
+    let mut visited = HashSet::new();
+    install_cf_mod_once(
+        app,
+        client,
+        paths,
+        cf_api_key,
+        &profile,
+        mod_id,
+        project_type,
+        &mut visited,
+        &mut installed,
+        true,
+    )
+    .await?;
+    Ok(installed)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_cf_mod_once(
+    app: &AppHandle,
+    client: &Client,
+    paths: &LauncherPaths,
+    cf_api_key: &str,
+    profile: &Profile,
+    mod_id: &str,
+    project_type: &str,
+    visited: &mut HashSet<String>,
+    installed: &mut Vec<String>,
+    resolve_deps: bool,
+) -> Result<(), String> {
+    if !visited.insert(mod_id.to_string()) {
+        return Ok(());
+    }
+
+    let mut url = format!("{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=10");
+    if project_type == "mod" {
+        url.push_str(&format!(
+            "&gameVersion={}",
+            urlencoding::encode(&profile.minecraft_version)
+        ));
+        if let Some(lt) = curseforge_loader_type(Some(modrinth_loader_str(&profile.loader))) {
+            url.push_str(&format!("&modLoaderType={lt}"));
+        }
+    }
+
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .header("x-api-key", cf_api_key.trim())
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch CurseForge files for {mod_id}: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "CurseForge files API returned HTTP {} for mod {mod_id}.",
+            resp.status()
+        ));
+    }
+
+    let raw: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid CurseForge files JSON: {e}"))?;
+
+    let files = raw["data"]
+        .as_array()
+        .ok_or_else(|| format!("No compatible CurseForge files found for mod {mod_id}."))?;
+    let chosen = files.first().ok_or_else(|| {
+        format!(
+            "No CurseForge release found for mod {mod_id} on MC {}.",
+            profile.minecraft_version
+        )
+    })?;
+
+    let filename = chosen["fileName"]
+        .as_str()
+        .ok_or_else(|| "Missing fileName in CurseForge response".to_string())?
+        .to_string();
+    let dl_url = chosen["downloadUrl"].as_str().ok_or_else(|| {
+        format!(
+            "This CurseForge author disabled third-party downloads. Download '{filename}' manually from CurseForge and import it via 'Import File(s)'."
+        )
+    })?;
+
+    let category = match project_type {
+        "shader" => "shaderpacks",
+        "resourcepack" => "resourcepacks",
+        _ => "mods",
+    };
+
+    let dest_dir = category_dir(paths, &profile.id, category)?;
+    let dest_path = dest_dir.join(&filename);
+    emit_progress(app, "mods", format!("Downloading {filename}..."), 55);
+    download_file(client, dl_url, &dest_path).await?;
+    installed.push(filename);
+
+    // Resolve required dependencies (relationType == 3) 1 level deep
+    if resolve_deps && project_type == "mod" {
+        if let Some(deps) = chosen["dependencies"].as_array() {
+            for dep in deps {
+                if dep["relationType"].as_u64() == Some(3) {
+                    if let Some(dep_id) = dep["modId"].as_u64() {
+                        let dep_str = dep_id.to_string();
+                        if !visited.contains(&dep_str) {
+                            let _ = Box::pin(install_cf_mod_once(
+                                app,
+                                client,
+                                paths,
+                                cf_api_key,
+                                profile,
+                                &dep_str,
+                                project_type,
+                                visited,
+                                installed,
+                                false,
+                            ))
+                            .await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn install_curseforge_modpack_by_id(
+    app: &AppHandle,
+    client: &Client,
+    paths: &LauncherPaths,
+    cf_api_key: &str,
+    mod_id: &str,
+) -> Result<ModpackImportReport, String> {
+    if cf_api_key.trim().is_empty() {
+        return Err(
+            "CurseForge API key is required to install CurseForge modpacks. Add it in Settings."
+                .to_string(),
+        );
+    }
+
+    emit_progress(app, "modpack", "Fetching CurseForge modpack files...", 10);
+    let url = format!("{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=5");
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .header("x-api-key", cf_api_key.trim())
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch CurseForge modpack files: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "CurseForge modpack lookup failed (HTTP {}).",
+            resp.status()
+        ));
+    }
+
+    let raw: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid CurseForge modpack JSON: {e}"))?;
+
+    let chosen = raw["data"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .ok_or_else(|| "No downloadable release found for this CurseForge modpack.".to_string())?;
+
+    let dl_url = chosen["downloadUrl"].as_str().ok_or_else(|| {
+        "This CurseForge modpack has third-party downloads disabled — download the .zip from CurseForge and import it via 'Import .mrpack / CurseForge .zip'."
+            .to_string()
+    })?;
+
+    let tmp_path = paths.root.join(format!("tmp-cf-{mod_id}.zip"));
+    emit_progress(app, "modpack", "Downloading CurseForge modpack archive...", 22);
+    download_file(client, dl_url, &tmp_path).await?;
+    let report = import_curseforge_zip(app, client, paths, &tmp_path, cf_api_key).await;
+    let _ = fs::remove_file(&tmp_path);
+    report
 }

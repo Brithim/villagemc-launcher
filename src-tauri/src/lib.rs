@@ -198,11 +198,16 @@ async fn search_modrinth(
     project_type: String,
     mc_version: Option<String>,
     loader: Option<String>,
+    source_filter: Option<String>,
 ) -> Result<Vec<ModrinthHit>, String> {
-    mods::search_modrinth(
+    let settings = state.paths.load_settings();
+    let filter = source_filter.as_deref().unwrap_or("all");
+    mods::search_catalog(
         &state.http,
+        &settings.curseforge_api_key,
         &query,
         &project_type,
+        filter,
         mc_version.as_deref(),
         loader.as_deref(),
     )
@@ -216,7 +221,21 @@ async fn install_modrinth_project(
     profile_id: String,
     project_id: String,
     project_type: String,
+    source: Option<String>,
 ) -> Result<Vec<String>, String> {
+    if source.as_deref() == Some("curseforge") {
+        let settings = state.paths.load_settings();
+        return mods::install_curseforge_project(
+            &app,
+            &state.http,
+            &state.paths,
+            &settings.curseforge_api_key,
+            &profile_id,
+            &project_id,
+            &project_type,
+        )
+        .await;
+    }
     mods::install_modrinth_project(
         &app,
         &state.http,
@@ -242,7 +261,19 @@ async fn install_modrinth_modpack(
     app: AppHandle,
     state: State<'_, AppState>,
     project_id: String,
+    source: Option<String>,
 ) -> Result<ModpackImportReport, String> {
+    if source.as_deref() == Some("curseforge") {
+        let settings = state.paths.load_settings();
+        return mods::install_curseforge_modpack_by_id(
+            &app,
+            &state.http,
+            &state.paths,
+            &settings.curseforge_api_key,
+            &project_id,
+        )
+        .await;
+    }
     mods::install_modrinth_modpack_by_id(&app, &state.http, &state.paths, &project_id).await
 }
 

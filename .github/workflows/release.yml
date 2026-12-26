@@ -51,6 +51,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VILLAGEMC_MS_CLIENT_ID: ${{ secrets.VILLAGEMC_MS_CLIENT_ID }}
+          VILLAGEMC_CF_API_KEY: ${{ secrets.VILLAGEMC_CF_API_KEY }}
         with:
           tagName: v__VERSION__
           releaseName: "VillageMC Launcher v__VERSION__"

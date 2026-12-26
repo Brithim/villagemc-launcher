@@ -182,27 +182,38 @@ export const api = {
     query: string,
     projectType: string,
     mcVersion?: string,
-    loader?: string
+    loader?: string,
+    sourceFilter: "all" | "modrinth" | "curseforge" = "all"
   ): Promise<ModrinthHit[]> =>
     invoke("search_modrinth", {
       query,
       projectType,
       mcVersion: mcVersion || null,
       loader: loader || null,
+      sourceFilter,
     }),
 
   installModrinthProject: (
     profileId: string,
     projectId: string,
-    projectType: string
+    projectType: string,
+    source?: string
   ): Promise<string[]> =>
-    invoke("install_modrinth_project", { profileId, projectId, projectType }),
+    invoke("install_modrinth_project", {
+      profileId,
+      projectId,
+      projectType,
+      source: source || null,
+    }),
 
   syncBaseProfile: (includeOptionalShaders: boolean): Promise<SyncReport> =>
     invoke("sync_base_profile", { includeOptionalShaders }),
 
-  installModrinthModpack: (projectId: string): Promise<ModpackImportReport> =>
-    invoke("install_modrinth_modpack", { projectId }),
+  installModrinthModpack: (
+    projectId: string,
+    source?: string
+  ): Promise<ModpackImportReport> =>
+    invoke("install_modrinth_modpack", { projectId, source: source || null }),
 
   importModpackArchive: (archivePath: string): Promise<ModpackImportReport> =>
     invoke("import_modpack_archive", { archivePath }),

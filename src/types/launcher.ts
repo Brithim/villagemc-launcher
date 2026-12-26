@@ -111,6 +111,7 @@ export interface ModrinthHit {
   downloads: number;
   project_type: string;
   author: string;
+  source?: "modrinth" | "curseforge" | string;
 }
 
 export interface SyncReport {
