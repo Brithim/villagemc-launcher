@@ -1153,24 +1153,42 @@ pub async fn install_server_modpack(
 
     // Priority 2: CurseForge official client modpack (.zip)
     if pack.source.eq_ignore_ascii_case("curseforge") && !cf_api_key.trim().is_empty() {
+        let mc_opt = if pack.mc_version.trim().is_empty() {
+            None
+        } else {
+            Some(pack.mc_version.as_str())
+        };
         let resolved_cf_id = if !pack.project_id.trim().is_empty() {
             Some(pack.project_id.trim().to_string())
         } else {
-            search_curseforge(
-                client,
-                cf_api_key,
-                &pack.name,
-                "modpack",
-                if pack.mc_version.trim().is_empty() {
-                    None
-                } else {
-                    Some(pack.mc_version.as_str())
-                },
-                None,
-            )
-            .await
-            .ok()
-            .and_then(|hits| hits.into_iter().next().map(|h| h.project_id))
+            // Try normalized name first (e.g. "Vault Hunters Third Edition" -> "Vault Hunters 3rd Edition"),
+            // then exact name, then first two words (sorted by downloads) so we always match the real official pack!
+            let normalized = pack
+                .name
+                .replace("Third", "3rd")
+                .replace("Second", "2nd")
+                .replace("First", "1st");
+            let short_name: String = pack
+                .name
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let mut found: Option<String> = None;
+            for candidate in [&normalized, &pack.name, &short_name] {
+                if candidate.trim().is_empty() {
+                    continue;
+                }
+                if let Ok(hits) =
+                    search_curseforge(client, cf_api_key, candidate, "modpack", mc_opt, None).await
+                {
+                    if let Some(best) = hits.into_iter().next() {
+                        found = Some(best.project_id);
+                        break;
+                    }
+                }
+            }
+            found
         };
 
         if let Some(cf_id) = resolved_cf_id {
@@ -1361,12 +1379,14 @@ pub async fn search_curseforge(
     if !query.trim().is_empty() {
         url.push_str(&format!("&searchFilter={}", urlencoding::encode(query.trim())));
     }
-    if project_type == "mod" {
+    if project_type == "mod" || project_type == "modpack" {
         if let Some(ver) = mc_version.filter(|v| !v.trim().is_empty()) {
             url.push_str(&format!("&gameVersion={}", urlencoding::encode(ver.trim())));
         }
-        if let Some(lt) = curseforge_loader_type(loader) {
-            url.push_str(&format!("&modLoaderType={lt}"));
+        if project_type == "mod" {
+            if let Some(lt) = curseforge_loader_type(loader) {
+                url.push_str(&format!("&modLoaderType={lt}"));
+            }
         }
     }
 

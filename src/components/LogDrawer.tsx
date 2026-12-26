@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from "react";
-import { X, Trash2, Terminal } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { X, Trash2, Terminal, Copy, Check } from "lucide-react";
 import type { GameLogEvent } from "../types/launcher";
 
 interface LogDrawerProps {
@@ -16,6 +16,14 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
   onClear,
 }) => {
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    const text = logs.map((l) => l.line).join("\n");
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
 
   useEffect(() => {
     if (open) {
@@ -34,6 +42,18 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
           <span className="text-slate-500 font-mono">({logs.length} lines)</span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={handleCopy}
+            disabled={logs.length === 0}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-white/10 transition disabled:opacity-40"
+          >
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-emerald" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-sky" />
+            )}
+            {copied ? "Copied!" : "Copy Logs"}
+          </button>
           <button
             onClick={onClear}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-white/10 transition"

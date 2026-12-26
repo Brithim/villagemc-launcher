@@ -68,12 +68,14 @@ struct MojangLibrary {
     name: String,
     downloads: Option<LibraryDownloads>,
     rules: Option<Vec<LibraryRule>>,
+    natives: Option<HashMap<String, String>>,
     url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct LibraryDownloads {
     artifact: Option<DownloadArtifact>,
+    classifiers: Option<HashMap<String, DownloadArtifact>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -359,10 +361,12 @@ pub async fn launch_profile(
     )
     .await?;
 
-    // 5. Download Mojang libraries
+    // 5. Download Mojang libraries (+ legacy classifier natives for MC <= 1.18.2)
     emit_progress(&app, "libraries", "Verifying Minecraft libraries...", 40);
     let mut classpath_entries: Vec<PathBuf> = Vec::new();
     let mut lib_tasks: Vec<(String, PathBuf, Option<String>)> = Vec::new();
+    let mut native_jars_to_extract: Vec<PathBuf> = Vec::new();
+    let cur_os = current_mojang_os();
 
     for lib in &version_meta.libraries {
         if !rules_allow_current_os(&lib.rules) || !library_name_matches_arch(&lib.name) {
@@ -385,6 +389,34 @@ pub async fn launch_profile(
             let url = format!("{}/{}", base_url.trim_end_matches('/'), rel_path);
             classpath_entries.push(dest.clone());
             lib_tasks.push((url, dest, None));
+        }
+
+        // Legacy classifier natives (used by MC 1.18.2 & older, e.g. natives-windows / natives-linux)
+        if let Some(nat_map) = &lib.natives {
+            if let Some(raw_key) = nat_map.get(cur_os) {
+                let classifier_key = raw_key.replace("${arch}", "64");
+                if let Some(nat_artifact) = lib
+                    .downloads
+                    .as_ref()
+                    .and_then(|d| d.classifiers.as_ref())
+                    .and_then(|c| c.get(&classifier_key))
+                {
+                    let rel = nat_artifact.path.clone().unwrap_or_else(|| {
+                        format!(
+                            "natives/{}/{}.jar",
+                            profile.minecraft_version,
+                            classifier_key
+                        )
+                    });
+                    let dest = paths.libraries.join(&rel);
+                    lib_tasks.push((
+                        nat_artifact.url.clone(),
+                        dest.clone(),
+                        nat_artifact.sha1.clone(),
+                    ));
+                    native_jars_to_extract.push(dest);
+                }
+            }
         }
     }
 
@@ -563,6 +595,41 @@ pub async fn launch_profile(
         let _ = fs::create_dir_all(d);
     }
 
+    // Extract legacy classifier native DLL/SO/DYLIB files into natives/java/ (for MC <= 1.18.2)
+    for jar_path in &native_jars_to_extract {
+        if let Ok(file) = fs::File::open(jar_path) {
+            if let Ok(mut archive) = zip::ZipArchive::new(file) {
+                for i in 0..archive.len() {
+                    if let Ok(mut entry) = archive.by_index(i) {
+                        if entry.is_dir() {
+                            continue;
+                        }
+                        let name = entry.name().to_string();
+                        if name.starts_with("META-INF/") || name.contains("..") {
+                            continue;
+                        }
+                        let lower = name.to_ascii_lowercase();
+                        if lower.ends_with(".dll")
+                            || lower.ends_with(".so")
+                            || lower.ends_with(".dylib")
+                        {
+                            let file_only = Path::new(&name)
+                                .file_name()
+                                .map(|f| f.to_os_string())
+                                .unwrap_or_default();
+                            if !file_only.is_empty() {
+                                let out_path = natives_java.join(file_only);
+                                if let Ok(mut out) = fs::File::create(&out_path) {
+                                    let _ = std::io::copy(&mut entry, &mut out);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let cp_sep = if cfg!(windows) { ";" } else { ":" };
     let classpath = classpath_entries
         .iter()
@@ -591,6 +658,10 @@ pub async fn launch_profile(
         jvm_args.push("java.base/jdk.internal.misc=ALL-UNNAMED".to_string());
     }
     jvm_args.push(format!("-Djava.library.path={}", natives_java.to_string_lossy()));
+    jvm_args.push(format!(
+        "-Dorg.lwjgl.librarypath={}",
+        natives_java.to_string_lossy()
+    ));
     jvm_args.push(format!("-Djna.tmpdir={}", natives_jna.to_string_lossy()));
     jvm_args.push(format!(
         "-Dorg.lwjgl.system.SharedLibraryExtractPath={}",
@@ -601,7 +672,7 @@ pub async fn launch_profile(
         natives_netty.to_string_lossy()
     ));
     jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=0.3.3".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.3.4".to_string());
     jvm_args.extend(extra_loader_jvm_args);
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);
