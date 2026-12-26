@@ -1072,6 +1072,7 @@ pub async fn install_server_modpack(
     app: &AppHandle,
     client: &Client,
     paths: &LauncherPaths,
+    cf_api_key: &str,
     pack_id: &str,
 ) -> Result<ModpackImportReport, String> {
     emit_progress(app, "modpack", "Checking VillageMC server modpacks...", 5);
@@ -1084,26 +1085,110 @@ pub async fn install_server_modpack(
         .clone();
 
     let server_addr = format!("{DEFAULT_SERVER_ADDRESS}:{}", server_resp.modpack_port);
+    let target_profile_id = format!("server-{}", pack.id);
+    let target_ram = parse_ram_string_mb(&pack.ram);
 
-    // Hybrid path 1: Modrinth-hosted pack with project_id -> download from Modrinth CDN
-    if pack.source.eq_ignore_ascii_case("modrinth") && !pack.project_id.trim().is_empty() {
-        emit_progress(
-            app,
-            "modpack",
-            format!("Downloading '{}' from Modrinth...", pack.name),
-            12,
+    // Helper closure to re-home an upstream-imported client modpack under `server-<pack_id>`
+    // so Smart Auto-Start & Kick Confirmation always recognize it as linked to this server pack.
+    let rehome_as_server_profile = |mut report: ModpackImportReport,
+                                    source_label: &str|
+     -> Result<ModpackImportReport, String> {
+        let old_dir = paths.instance_dir(&report.profile.id);
+        let new_dir = paths.instance_dir(&target_profile_id);
+        if old_dir != new_dir {
+            if new_dir.exists() {
+                let _ = fs::remove_dir_all(&new_dir);
+            }
+            if fs::rename(&old_dir, &new_dir).is_err() {
+                crate::profiles::copy_dir_recursive(&old_dir, &new_dir)?;
+                let _ = fs::remove_dir_all(&old_dir);
+            }
+        }
+        report.profile.id = target_profile_id.clone();
+        report.profile.name = pack.name.clone();
+        report.profile.quick_play_server = Some(server_addr.clone());
+        report.profile.ram_mb = Some(target_ram);
+        report.profile.source = format!("villagemc-server:{source_label}-client");
+        report.profile.description = format!(
+            "Official {} client modpack linked to VillageMC Server (port {}).",
+            source_label, server_resp.modpack_port
         );
-        if let Ok(mut report) =
-            install_modrinth_modpack_by_id(app, client, paths, pack.project_id.trim()).await
-        {
-            report.profile.quick_play_server = Some(server_addr);
-            report.profile.ram_mb = Some(parse_ram_string_mb(&pack.ram));
-            save_profile(paths, &report.profile)?;
-            return Ok(report);
+        save_profile(paths, &report.profile)?;
+        Ok(report)
+    };
+
+    // Priority 1: Modrinth official client modpack (.mrpack)
+    if pack.source.eq_ignore_ascii_case("modrinth") {
+        let resolved_pid = if !pack.project_id.trim().is_empty() {
+            Some(pack.project_id.trim().to_string())
+        } else {
+            search_modrinth(
+                client,
+                &pack.name,
+                "modpack",
+                if pack.mc_version.trim().is_empty() {
+                    None
+                } else {
+                    Some(pack.mc_version.as_str())
+                },
+                None,
+            )
+            .await
+            .ok()
+            .and_then(|hits| hits.into_iter().next().map(|h| h.project_id))
+        };
+
+        if let Some(pid) = resolved_pid {
+            emit_progress(
+                app,
+                "modpack",
+                format!("Downloading official Modrinth client pack for '{}'...", pack.name),
+                12,
+            );
+            if let Ok(report) = install_modrinth_modpack_by_id(app, client, paths, &pid).await {
+                return rehome_as_server_profile(report, "modrinth");
+            }
         }
     }
 
-    // Hybrid path 2: Stream exact mods & configs directly from VillageMC server
+    // Priority 2: CurseForge official client modpack (.zip)
+    if pack.source.eq_ignore_ascii_case("curseforge") && !cf_api_key.trim().is_empty() {
+        let resolved_cf_id = if !pack.project_id.trim().is_empty() {
+            Some(pack.project_id.trim().to_string())
+        } else {
+            search_curseforge(
+                client,
+                cf_api_key,
+                &pack.name,
+                "modpack",
+                if pack.mc_version.trim().is_empty() {
+                    None
+                } else {
+                    Some(pack.mc_version.as_str())
+                },
+                None,
+            )
+            .await
+            .ok()
+            .and_then(|hits| hits.into_iter().next().map(|h| h.project_id))
+        };
+
+        if let Some(cf_id) = resolved_cf_id {
+            emit_progress(
+                app,
+                "modpack",
+                format!("Downloading official CurseForge client pack for '{}'...", pack.name),
+                12,
+            );
+            if let Ok(report) =
+                install_curseforge_modpack_by_id(app, client, paths, cf_api_key, &cf_id).await
+            {
+                return rehome_as_server_profile(report, "curseforge");
+            }
+        }
+    }
+
+    // Priority 3 (Fallback): Stream mods & configs directly from VillageMC server
     let loader = match pack.loader.to_ascii_lowercase().as_str() {
         "fabric" => ModLoader::Fabric,
         "neoforge" => ModLoader::NeoForge,

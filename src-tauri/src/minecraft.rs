@@ -494,7 +494,11 @@ pub async fn launch_profile(
         res?;
     }
 
-    classpath_entries.push(client_jar);
+    // Forge (1.17+) & NeoForge load their own patched 'minecraft' module via BootstrapLauncher;
+    // adding the vanilla client JAR to -cp creates a duplicate automatic module (e.g. _1._18._2).
+    if !matches!(profile.loader, ModLoader::Forge | ModLoader::NeoForge) {
+        classpath_entries.push(client_jar);
+    }
 
     // 7. Download Mojang assets in parallel (concurrency 16)
     emit_progress(&app, "assets", "Verifying game assets...", 62);
@@ -597,7 +601,7 @@ pub async fn launch_profile(
         natives_netty.to_string_lossy()
     ));
     jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=0.3.2".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.3.3".to_string());
     jvm_args.extend(extra_loader_jvm_args);
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);

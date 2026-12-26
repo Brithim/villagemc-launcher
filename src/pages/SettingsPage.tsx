@@ -294,7 +294,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <div className="glass-card rounded-3xl p-4 flex items-center justify-between">
         <div>
           <p className="text-xs font-bold text-white">
-            VillageMC Launcher v0.3.2
+            VillageMC Launcher v0.3.3
           </p>
           <p className="text-[11px] text-slate-400">
             Checks GitHub Releases for Windows &amp; Linux updates.

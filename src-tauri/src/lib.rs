@@ -337,7 +337,15 @@ async fn install_server_modpack(
     state: State<'_, AppState>,
     pack_id: String,
 ) -> Result<ModpackImportReport, String> {
-    mods::install_server_modpack(&app, &state.http, &state.paths, &pack_id).await
+    let settings = state.paths.load_settings();
+    mods::install_server_modpack(
+        &app,
+        &state.http,
+        &state.paths,
+        &settings.curseforge_api_key,
+        &pack_id,
+    )
+    .await
 }
 
 #[tauri::command]
