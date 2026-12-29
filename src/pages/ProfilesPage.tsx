@@ -10,9 +10,10 @@ import {
   Loader2,
   Lock,
   CheckCircle2,
+  ExternalLink,
 } from "lucide-react";
 import type { ModLoader, ModrinthHit, Profile } from "../types/launcher";
-import { api } from "../lib/tauri";
+import { api, getModWebUrl } from "../lib/tauri";
 
 interface ProfilesPageProps {
   profiles: Profile[];
@@ -332,7 +333,7 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
               type="text"
               value={packQuery}
               onChange={(e) => setPackQuery(e.target.value)}
-              placeholder="Search Modrinth & CurseForge modpacks (e.g. Vault Hunters, RLCraft, Better MC, Cobblemon)..."
+              placeholder="Search modpacks or paste a Modrinth / CurseForge URL..."
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky/50"
             />
           </div>
@@ -347,57 +348,68 @@ export const ProfilesPage: React.FC<ProfilesPageProps> = ({
 
         {packResults.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto pr-1">
-            {packResults.map((hit) => (
-              <div
-                key={`${hit.source || "modrinth"}-${hit.project_id}`}
-                className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {hit.icon_url ? (
-                    <img
-                      src={hit.icon_url}
-                      alt={hit.title}
-                      className="w-10 h-10 rounded-xl object-cover shrink-0 bg-slate-800"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
-                      <Package className="w-5 h-5 text-slate-500" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-xs font-bold text-white truncate">
-                        {hit.title}
-                      </p>
-                      <span
-                        className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                          hit.source === "curseforge"
-                            ? "bg-amber/15 text-amber"
-                            : "bg-emerald/15 text-emerald"
-                        }`}
-                      >
-                        {hit.source === "curseforge" ? "CF" : "MR"}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 truncate">
-                      {hit.description}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => installPack(hit)}
-                  disabled={installingPackId === hit.project_id}
-                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25 transition"
+            {packResults.map((hit) => {
+              const webUrl = getModWebUrl(hit);
+              return (
+                <div
+                  key={`${hit.source || "modrinth"}-${hit.project_id}`}
+                  className="rounded-2xl bg-slate-950/60 border border-white/10 p-3 flex items-center justify-between gap-3"
                 >
-                  {installingPackId === hit.project_id ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Download className="w-3.5 h-3.5" />
-                  )}
-                  Install
-                </button>
-              </div>
-            ))}
+                  <button
+                    type="button"
+                    onClick={() => api.openExternalUrl(webUrl)}
+                    title={`Open ${hit.title} on ${
+                      hit.source === "curseforge" ? "CurseForge" : "Modrinth"
+                    }`}
+                    className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+                  >
+                    {hit.icon_url ? (
+                      <img
+                        src={hit.icon_url}
+                        alt={hit.title}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0 bg-slate-800 group-hover:ring-2 group-hover:ring-sky/50 transition"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
+                        <Package className="w-5 h-5 text-slate-500" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-xs font-bold text-white group-hover:text-sky group-hover:underline truncate">
+                          {hit.title}
+                        </p>
+                        <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-sky shrink-0 transition" />
+                        <span
+                          className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            hit.source === "curseforge"
+                              ? "bg-amber/15 text-amber"
+                              : "bg-emerald/15 text-emerald"
+                          }`}
+                        >
+                          {hit.source === "curseforge" ? "CF" : "MR"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {hit.description}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => installPack(hit)}
+                    disabled={installingPackId === hit.project_id}
+                    className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25 transition"
+                  >
+                    {installingPackId === hit.project_id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    Install
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

@@ -13,6 +13,7 @@ import {
   ToggleLeft,
   ToggleRight,
   RefreshCw,
+  ExternalLink,
 } from "lucide-react";
 import type {
   InstalledContent,
@@ -20,7 +21,7 @@ import type {
   ModUpdateCandidate,
   Profile,
 } from "../types/launcher";
-import { api } from "../lib/tauri";
+import { api, getModWebUrl } from "../lib/tauri";
 
 type ModsTab = "installed" | "browse" | "shaders" | "resourcepacks";
 
@@ -457,7 +458,7 @@ export const ModsPage: React.FC<ModsPageProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search Modrinth & CurseForge or paste a modrinth.com URL...`}
+              placeholder={`Search or paste a Modrinth / CurseForge URL...`}
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cherry/50"
             />
           </div>
@@ -485,57 +486,68 @@ export const ModsPage: React.FC<ModsPageProps> = ({
       {/* Search Results */}
       {tab !== "installed" && results.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {results.map((hit) => (
-            <div
-              key={`${hit.source || "modrinth"}-${hit.project_id}`}
-              className="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {hit.icon_url ? (
-                  <img
-                    src={hit.icon_url}
-                    alt={hit.title}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0 bg-slate-800"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
-                    <Puzzle className="w-5 h-5 text-slate-500" />
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-xs font-bold text-white truncate">
-                      {hit.title}
-                    </p>
-                    <span
-                      className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                        hit.source === "curseforge"
-                          ? "bg-amber/15 text-amber"
-                          : "bg-emerald/15 text-emerald"
-                      }`}
-                    >
-                      {hit.source === "curseforge" ? "CF" : "MR"}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    {hit.description}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => handleInstall(hit)}
-                disabled={installingId === hit.project_id || modsLocked}
-                className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25 disabled:opacity-50"
+          {results.map((hit) => {
+            const webUrl = getModWebUrl(hit);
+            return (
+              <div
+                key={`${hit.source || "modrinth"}-${hit.project_id}`}
+                className="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-3"
               >
-                {installingId === hit.project_id ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                Install
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => api.openExternalUrl(webUrl)}
+                  title={`Open ${hit.title} on ${
+                    hit.source === "curseforge" ? "CurseForge" : "Modrinth"
+                  }`}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left group"
+                >
+                  {hit.icon_url ? (
+                    <img
+                      src={hit.icon_url}
+                      alt={hit.title}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 bg-slate-800 group-hover:ring-2 group-hover:ring-sky/50 transition"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center shrink-0">
+                      <Puzzle className="w-5 h-5 text-slate-500" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-bold text-white group-hover:text-sky group-hover:underline truncate">
+                        {hit.title}
+                      </p>
+                      <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-sky shrink-0 transition" />
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                          hit.source === "curseforge"
+                            ? "bg-amber/15 text-amber"
+                            : "bg-emerald/15 text-emerald"
+                        }`}
+                      >
+                        {hit.source === "curseforge" ? "CF" : "MR"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {hit.description}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  onClick={() => handleInstall(hit)}
+                  disabled={installingId === hit.project_id || modsLocked}
+                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25 disabled:opacity-50"
+                >
+                  {installingId === hit.project_id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  Install
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 

@@ -41,6 +41,8 @@ pub struct ModrinthHit {
     pub author: String,
     #[serde(default = "default_source_modrinth")]
     pub source: String, // "modrinth" | "curseforge"
+    #[serde(default)]
+    pub website_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,22 +148,69 @@ pub fn modrinth_loader_str(loader: &ModLoader) -> &'static str {
 
 fn extract_modrinth_slug_from_url(query: &str) -> Option<String> {
     let trimmed = query.trim();
-    for prefix in [
-        "https://modrinth.com/mod/",
-        "https://modrinth.com/shader/",
-        "https://modrinth.com/resourcepack/",
-        "https://modrinth.com/modpack/",
-        "https://modrinth.com/plugin/",
-        "http://modrinth.com/mod/",
-    ] {
-        if let Some(rest) = trimmed.strip_prefix(prefix) {
-            let slug = rest.split(['/', '?', '#']).next().unwrap_or("").trim();
-            if !slug.is_empty() {
-                return Some(slug.to_string());
-            }
+    let without_proto = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let without_www = without_proto
+        .strip_prefix("www.")
+        .unwrap_or(without_proto);
+    let rest = without_www.strip_prefix("modrinth.com/")?;
+    let mut parts = rest.split('/');
+    let section = parts.next()?;
+    if matches!(
+        section,
+        "mod" | "shader" | "resourcepack" | "modpack" | "plugin" | "datapack" | "project"
+    ) {
+        let slug = parts
+            .next()?
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !slug.is_empty() {
+            return Some(slug.to_string());
         }
     }
     None
+}
+
+fn extract_curseforge_slug_from_url(query: &str) -> Option<(Option<u32>, String)> {
+    let trimmed = query.trim();
+    let without_proto = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let without_www = without_proto
+        .strip_prefix("www.")
+        .unwrap_or(without_proto);
+    let rest = without_www.strip_prefix("curseforge.com/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts.len() >= 3 && parts[0].eq_ignore_ascii_case("minecraft") {
+        let class_id = match parts[1].to_ascii_lowercase().as_str() {
+            "mc-mods" => Some(6),
+            "modpacks" => Some(4471),
+            "shaders" | "customization" => Some(6552),
+            "texture-packs" => Some(12),
+            _ => None,
+        };
+        let slug = parts[2].split(['?', '#']).next().unwrap_or("").trim();
+        if !slug.is_empty() {
+            return Some((class_id, slug.to_string()));
+        }
+    } else if parts.len() >= 2 && parts[0].eq_ignore_ascii_case("projects") {
+        let slug = parts[1].split(['?', '#']).next().unwrap_or("").trim();
+        if !slug.is_empty() {
+            return Some((None, slug.to_string()));
+        }
+    }
+    None
+}
+
+fn modrinth_web_url(project_type: &str, slug: &str) -> String {
+    let seg = match project_type {
+        "shader" | "resourcepack" | "modpack" | "plugin" | "datapack" => project_type,
+        _ => "mod",
+    };
+    format!("https://modrinth.com/{seg}/{slug}")
 }
 
 pub async fn search_modrinth(
@@ -183,19 +232,23 @@ pub async fn search_modrinth(
             if resp.status().is_success() {
                 if let Ok(val) = resp.json::<serde_json::Value>().await {
                     if let (Some(id), Some(title)) = (val["id"].as_str(), val["title"].as_str()) {
+                        let resolved_slug = val["slug"].as_str().unwrap_or(&slug).to_string();
+                        let resolved_type = val["project_type"]
+                            .as_str()
+                            .unwrap_or(project_type)
+                            .to_string();
+                        let web_url = modrinth_web_url(&resolved_type, &resolved_slug);
                         return Ok(vec![ModrinthHit {
                             project_id: id.to_string(),
-                            slug: val["slug"].as_str().unwrap_or(&slug).to_string(),
+                            slug: resolved_slug,
                             title: title.to_string(),
                             description: val["description"].as_str().unwrap_or("").to_string(),
                             icon_url: val["icon_url"].as_str().map(|s| s.to_string()),
                             downloads: val["downloads"].as_u64().unwrap_or(0),
-                            project_type: val["project_type"]
-                                .as_str()
-                                .unwrap_or(project_type)
-                                .to_string(),
+                            project_type: resolved_type,
                             author: "Modrinth".to_string(),
                             source: "modrinth".to_string(),
+                            website_url: Some(web_url),
                         }]);
                     }
                 }
@@ -235,10 +288,15 @@ pub async fn search_modrinth(
         return Err(format!("Modrinth API error (HTTP {})", resp.status()));
     }
 
-    let parsed: ModrinthSearchResponse = resp
+    let mut parsed: ModrinthSearchResponse = resp
         .json()
         .await
         .map_err(|e| format!("Failed to parse Modrinth search response: {e}"))?;
+    for hit in &mut parsed.hits {
+        if hit.website_url.is_none() && !hit.slug.is_empty() {
+            hit.website_url = Some(modrinth_web_url(&hit.project_type, &hit.slug));
+        }
+    }
     Ok(parsed.hits)
 }
 
@@ -1567,23 +1625,35 @@ pub async fn search_curseforge(
         );
     }
 
-    let class_id = curseforge_class_id(project_type);
-    let mut url = format!(
-        "{CURSEFORGE_API}/mods/search?gameId=432&classId={class_id}&sortField=2&sortOrder=desc&pageSize=20"
-    );
-    if !query.trim().is_empty() {
-        url.push_str(&format!("&searchFilter={}", urlencoding::encode(query.trim())));
-    }
-    if project_type == "mod" || project_type == "modpack" {
-        if let Some(ver) = mc_version.filter(|v| !v.trim().is_empty()) {
-            url.push_str(&format!("&gameVersion={}", urlencoding::encode(ver.trim())));
+    let url = if let Some((url_class_id, slug)) = extract_curseforge_slug_from_url(query) {
+        let mut u = format!(
+            "{CURSEFORGE_API}/mods/search?gameId=432&slug={}",
+            urlencoding::encode(&slug)
+        );
+        if let Some(cid) = url_class_id {
+            u.push_str(&format!("&classId={cid}"));
         }
-        if project_type == "mod" {
-            if let Some(lt) = curseforge_loader_type(loader) {
-                url.push_str(&format!("&modLoaderType={lt}"));
+        u
+    } else {
+        let class_id = curseforge_class_id(project_type);
+        let mut u = format!(
+            "{CURSEFORGE_API}/mods/search?gameId=432&classId={class_id}&sortField=2&sortOrder=desc&pageSize=20"
+        );
+        if !query.trim().is_empty() {
+            u.push_str(&format!("&searchFilter={}", urlencoding::encode(query.trim())));
+        }
+        if project_type == "mod" || project_type == "modpack" {
+            if let Some(ver) = mc_version.filter(|v| !v.trim().is_empty()) {
+                u.push_str(&format!("&gameVersion={}", urlencoding::encode(ver.trim())));
+            }
+            if project_type == "mod" {
+                if let Some(lt) = curseforge_loader_type(loader) {
+                    u.push_str(&format!("&modLoaderType={lt}"));
+                }
             }
         }
-    }
+        u
+    };
 
     let resp = client
         .get(&url)
@@ -1625,6 +1695,22 @@ pub async fn search_curseforge(
                         .and_then(|a| a["name"].as_str())
                         .unwrap_or("CurseForge")
                         .to_string();
+                    let website_url = m["links"]["websiteUrl"]
+                        .as_str()
+                        .map(|s| s.to_string())
+                        .or_else(|| {
+                            if slug.is_empty() {
+                                None
+                            } else {
+                                let seg = match project_type {
+                                    "modpack" => "modpacks",
+                                    "shader" => "shaders",
+                                    "resourcepack" => "texture-packs",
+                                    _ => "mc-mods",
+                                };
+                                Some(format!("https://www.curseforge.com/minecraft/{seg}/{slug}"))
+                            }
+                        });
                     Some(ModrinthHit {
                         project_id: id.to_string(),
                         slug,
@@ -1635,6 +1721,7 @@ pub async fn search_curseforge(
                         project_type: project_type.to_string(),
                         author,
                         source: "curseforge".to_string(),
+                        website_url,
                     })
                 })
                 .collect()
@@ -1653,6 +1740,14 @@ pub async fn search_catalog(
     mc_version: Option<&str>,
     loader: Option<&str>,
 ) -> Result<Vec<ModrinthHit>, String> {
+    // Direct URL paste automatically routes to the matching platform
+    if extract_modrinth_slug_from_url(query).is_some() {
+        return search_modrinth(client, query, project_type, mc_version, loader).await;
+    }
+    if extract_curseforge_slug_from_url(query).is_some() {
+        return search_curseforge(client, cf_api_key, query, project_type, mc_version, loader).await;
+    }
+
     match source_filter {
         "modrinth" => search_modrinth(client, query, project_type, mc_version, loader).await,
         "curseforge" => {
@@ -1772,10 +1867,30 @@ async fn install_cf_mod_once(
         .await
         .map_err(|e| format!("Invalid CurseForge files JSON: {e}"))?;
 
-    let files = raw["data"]
-        .as_array()
-        .ok_or_else(|| format!("No compatible CurseForge files found for mod {mod_id}."))?;
-    let chosen = files.first().ok_or_else(|| {
+    let mut chosen_val = raw["data"].as_array().and_then(|arr| arr.first()).cloned();
+
+    // Fallback: if exact MC minor version (e.g. 26.4.1) has no CurseForge file yet, try same loader
+    if chosen_val.is_none() && project_type == "mod" {
+        let mut fb_url = format!("{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=10");
+        if let Some(lt) = curseforge_loader_type(Some(modrinth_loader_str(&profile.loader))) {
+            fb_url.push_str(&format!("&modLoaderType={lt}"));
+        }
+        if let Ok(fb_resp) = client
+            .get(&fb_url)
+            .header("Accept", "application/json")
+            .header("x-api-key", cf_api_key.trim())
+            .send()
+            .await
+        {
+            if fb_resp.status().is_success() {
+                if let Ok(fb_raw) = fb_resp.json::<serde_json::Value>().await {
+                    chosen_val = fb_raw["data"].as_array().and_then(|arr| arr.first()).cloned();
+                }
+            }
+        }
+    }
+
+    let chosen = chosen_val.as_ref().ok_or_else(|| {
         format!(
             "No CurseForge release found for mod {mod_id} on MC {}.",
             profile.minecraft_version

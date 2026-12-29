@@ -26,6 +26,44 @@ import type {
 export const isTauriEnv = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+export function getModWebUrl(item: {
+  source?: string | null;
+  project_id: string;
+  slug?: string | null;
+  project_type?: string | null;
+  kind?: string | null;
+  website_url?: string | null;
+}): string {
+  if (item.website_url && item.website_url.startsWith("http")) {
+    return item.website_url;
+  }
+  const kind = (item.project_type || item.kind || "mod").toLowerCase();
+  const slugOrId = item.slug?.trim() || item.project_id;
+  const isCf =
+    item.source === "curseforge" ||
+    (!item.source && /^\d+$/.test(item.project_id));
+  if (isCf) {
+    const seg =
+      kind === "modpack"
+        ? "modpacks"
+        : kind === "shader"
+        ? "shaders"
+        : kind === "resourcepack"
+        ? "texture-packs"
+        : "mc-mods";
+    return `https://www.curseforge.com/minecraft/${seg}/${slugOrId}`;
+  }
+  const seg =
+    kind === "shader" ||
+    kind === "resourcepack" ||
+    kind === "modpack" ||
+    kind === "plugin" ||
+    kind === "datapack"
+      ? kind
+      : "mod";
+  return `https://modrinth.com/${seg}/${slugOrId}`;
+}
+
 const MOCK_BASE_PROFILE: Profile = {
   id: "villagemc-cozy-26-3",
   name: "VillageMC Cozy (26.3)",

@@ -15,6 +15,7 @@ import {
   Trash2,
   Save,
   Search,
+  ExternalLink,
 } from "lucide-react";
 import type {
   AccountPublicView,
@@ -25,7 +26,7 @@ import type {
   Profile,
   ProgressEvent,
 } from "../types/launcher";
-import { api } from "../lib/tauri";
+import { api, getModWebUrl } from "../lib/tauri";
 import { LaunchProgress } from "../components/LaunchProgress";
 
 interface NetworkPageProps {
@@ -492,63 +493,72 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
               {/* Current Manifest Entries */}
               <div className="divide-y divide-white/5 rounded-2xl bg-slate-950/55 border border-white/10 px-3">
-                {manifest.entries.map((entry) => (
-                  <div
-                    key={entry.project_id}
-                    className="py-2.5 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-white truncate">
-                          {entry.name}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-sky uppercase">
-                          {entry.kind}
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                            entry.source === "curseforge" ||
+                {manifest.entries.map((entry) => {
+                  const entryUrl = getModWebUrl(entry);
+                  return (
+                    <div
+                      key={entry.project_id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => api.openExternalUrl(entryUrl)}
+                        title={`Open ${entry.name} web page`}
+                        className="min-w-0 flex-1 text-left group"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white group-hover:text-sky group-hover:underline truncate">
+                            {entry.name}
+                          </span>
+                          <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-sky shrink-0 transition" />
+                          <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-sky uppercase">
+                            {entry.kind}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              entry.source === "curseforge" ||
+                              /^\d+$/.test(entry.project_id)
+                                ? "bg-amber/15 text-amber"
+                                : "bg-emerald/15 text-emerald"
+                            }`}
+                          >
+                            {entry.source === "curseforge" ||
                             /^\d+$/.test(entry.project_id)
-                              ? "bg-amber/15 text-amber"
-                              : "bg-emerald/15 text-emerald"
+                              ? "CF"
+                              : "MR"}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-500">
+                            {entry.project_id}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {entry.description}
+                        </p>
+                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleManifestRequired(entry.project_id)}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
+                            entry.required
+                              ? "bg-emerald/15 border-emerald/35 text-emerald"
+                              : "bg-white/5 border-white/10 text-slate-400"
                           }`}
                         >
-                          {entry.source === "curseforge" ||
-                          /^\d+$/.test(entry.project_id)
-                            ? "CF"
-                            : "MR"}
-                        </span>
-                        <span className="text-[10px] font-mono text-slate-500">
-                          {entry.project_id}
-                        </span>
+                          {entry.required ? "Required" : "Optional"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeManifestEntry(entry.project_id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
+                          title="Remove from Base manifest"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {entry.description}
-                      </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleManifestRequired(entry.project_id)}
-                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
-                          entry.required
-                            ? "bg-emerald/15 border-emerald/35 text-emerald"
-                            : "bg-white/5 border-white/10 text-slate-400"
-                        }`}
-                      >
-                        {entry.required ? "Required" : "Optional"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeManifestEntry(entry.project_id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10"
-                        title="Remove from Base manifest"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Search Modrinth & CurseForge to add items */}
@@ -599,7 +609,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     type="text"
                     value={modQuery}
                     onChange={(e) => setModQuery(e.target.value)}
-                    placeholder="Search Modrinth & CurseForge or paste a modrinth.com URL..."
+                    placeholder="Search or paste a Modrinth / CurseForge URL..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white placeholder:text-slate-500"
                   />
                 </div>
@@ -625,40 +635,53 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
 
               {modHits.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {modHits.map((hit) => (
-                    <div
-                      key={`${hit.source || "modrinth"}-${hit.project_id}`}
-                      className="rounded-xl bg-slate-950/75 border border-white/10 p-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-xs font-bold text-white truncate">
-                            {hit.title}
-                          </p>
-                          <span
-                            className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                              hit.source === "curseforge"
-                                ? "bg-amber/15 text-amber"
-                                : "bg-emerald/15 text-emerald"
-                            }`}
-                          >
-                            {hit.source === "curseforge" ? "CF" : "MR"}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-slate-400 truncate">
-                          {hit.description}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => addEntryToManifest(hit)}
-                        className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25"
+                  {modHits.map((hit) => {
+                    const webUrl = getModWebUrl(hit);
+                    return (
+                      <div
+                        key={`${hit.source || "modrinth"}-${hit.project_id}`}
+                        className="rounded-xl bg-slate-950/75 border border-white/10 p-2.5 flex items-center justify-between gap-2"
                       >
-                        <Plus className="w-3 h-3" />
-                        Add
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={() => api.openExternalUrl(webUrl)}
+                          title={`Open ${hit.title} on ${
+                            hit.source === "curseforge"
+                              ? "CurseForge"
+                              : "Modrinth"
+                          }`}
+                          className="min-w-0 flex-1 text-left group"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-white group-hover:text-sky group-hover:underline truncate">
+                              {hit.title}
+                            </p>
+                            <ExternalLink className="w-3 h-3 text-slate-500 group-hover:text-sky shrink-0 transition" />
+                            <span
+                              className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                hit.source === "curseforge"
+                                  ? "bg-amber/15 text-amber"
+                                  : "bg-emerald/15 text-emerald"
+                              }`}
+                            >
+                              {hit.source === "curseforge" ? "CF" : "MR"}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 truncate">
+                            {hit.description}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addEntryToManifest(hit)}
+                          className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald/15 border border-emerald/35 text-emerald text-[11px] font-semibold hover:bg-emerald/25"
+                        >
+                          <Plus className="w-3 h-3" />
+                          Add
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

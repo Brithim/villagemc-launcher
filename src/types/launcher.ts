@@ -113,6 +113,7 @@ export interface ModrinthHit {
   project_type: string;
   author: string;
   source?: "modrinth" | "curseforge" | string;
+  website_url?: string | null;
 }
 
 export interface SyncReport {
