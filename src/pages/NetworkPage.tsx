@@ -61,6 +61,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   const [modKind, setModKind] = useState<"mod" | "shader" | "resourcepack">(
     "mod"
   );
+  const [modSource, setModSource] = useState<
+    "all" | "modrinth" | "curseforge"
+  >("all");
   const [modHits, setModHits] = useState<ModrinthHit[]>([]);
   const [searchingMods, setSearchingMods] = useState(false);
 
@@ -95,9 +98,10 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
         modQuery,
         modKind,
         modKind === "mod" ? manifest.minecraft_version : undefined,
-        modKind === "mod" ? manifest.loader : undefined
+        modKind === "mod" ? manifest.loader : undefined,
+        modSource
       );
-      setModHits(hits.slice(0, 8));
+      setModHits(hits.slice(0, 10));
     } catch (err) {
       onNotify(String(err), "error");
     } finally {
@@ -118,6 +122,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
       kind: modKind,
       required: modKind === "mod",
       description: hit.description,
+      source: hit.source || "modrinth",
     };
     setManifest({ ...manifest, entries: [...manifest.entries, nextEntry] });
     onNotify(`Added '${hit.title}' — click Save & Publish to push to server.`, "info");
@@ -497,6 +502,19 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                         <span className="px-1.5 py-0.5 rounded bg-white/5 text-[10px] text-sky uppercase">
                           {entry.kind}
                         </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            entry.source === "curseforge" ||
+                            /^\d+$/.test(entry.project_id)
+                              ? "bg-amber/15 text-amber"
+                              : "bg-emerald/15 text-emerald"
+                          }`}
+                        >
+                          {entry.source === "curseforge" ||
+                          /^\d+$/.test(entry.project_id)
+                            ? "CF"
+                            : "MR"}
+                        </span>
                         <span className="text-[10px] font-mono text-slate-500">
                           {entry.project_id}
                         </span>
@@ -530,11 +548,35 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                 ))}
               </div>
 
-              {/* Search Modrinth to add items */}
+              {/* Search Modrinth & CurseForge to add items */}
               <form
                 onSubmit={handleSearchManifestMod}
                 className="flex flex-wrap gap-2"
               >
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-white/10">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["modrinth", "Modrinth"],
+                      ["curseforge", "CurseForge"],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setModSource(val)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition ${
+                        modSource === val
+                          ? val === "curseforge"
+                            ? "bg-amber/20 text-amber"
+                            : "bg-emerald/20 text-emerald"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <select
                   value={modKind}
                   onChange={(e) =>
@@ -554,7 +596,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     type="text"
                     value={modQuery}
                     onChange={(e) => setModQuery(e.target.value)}
-                    placeholder="Search Modrinth to add to Base profile (e.g. Zoomify, AppleSkin, Simple Voice Chat)..."
+                    placeholder="Search Modrinth & CurseForge to add to Base profile..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white placeholder:text-slate-500"
                   />
                 </div>
@@ -563,7 +605,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                   disabled={searchingMods}
                   className="px-3.5 py-2 rounded-xl bg-sky text-slate-950 text-xs font-bold hover:brightness-110"
                 >
-                  {searchingMods ? "Searching..." : "Search Modrinth"}
+                  {searchingMods ? "Searching..." : "Search"}
                 </button>
               </form>
 
@@ -571,13 +613,24 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   {modHits.map((hit) => (
                     <div
-                      key={hit.project_id}
+                      key={`${hit.source || "modrinth"}-${hit.project_id}`}
                       className="rounded-xl bg-slate-950/75 border border-white/10 p-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <p className="text-xs font-bold text-white truncate">
-                          {hit.title}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-bold text-white truncate">
+                            {hit.title}
+                          </p>
+                          <span
+                            className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              hit.source === "curseforge"
+                                ? "bg-amber/15 text-amber"
+                                : "bg-emerald/15 text-emerald"
+                            }`}
+                          >
+                            {hit.source === "curseforge" ? "CF" : "MR"}
+                          </span>
+                        </div>
                         <p className="text-[10px] text-slate-400 truncate">
                           {hit.description}
                         </p>

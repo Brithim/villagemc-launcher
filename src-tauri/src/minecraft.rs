@@ -271,10 +271,18 @@ pub async fn launch_profile(
     let instance_dir = paths.instance_dir(&profile.id);
     ensure_instance_subdirs(&instance_dir)?;
 
-    // Auto-sync curated Base profile mods before launching so version bumps never leave stale jars
+    // Auto-sync curated Base profile mods, shaders & resource packs before launching
     if profile.is_base {
-        emit_progress(&app, "sync", "Checking VillageMC Base mods...", 3);
-        if let Err(e) = crate::mods::sync_base_profile(&app, &client, &paths, false).await {
+        emit_progress(&app, "sync", "Checking VillageMC Base mods & packs...", 3);
+        if let Err(e) = crate::mods::sync_base_profile(
+            &app,
+            &client,
+            &paths,
+            &settings.curseforge_api_key,
+            true,
+        )
+        .await
+        {
             emit_log(&app, "stderr", format!("Base mod auto-sync warning: {e}"));
         }
         profile = load_profile(&paths, &profile_id)?;
@@ -672,7 +680,7 @@ pub async fn launch_profile(
         natives_netty.to_string_lossy()
     ));
     jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=0.3.4".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.3.5".to_string());
     jvm_args.extend(extra_loader_jvm_args);
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);

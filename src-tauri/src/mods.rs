@@ -378,10 +378,104 @@ async fn resolve_modrinth_version(
     ))
 }
 
+async fn resolve_curseforge_file_download(
+    client: &Client,
+    cf_api_key: &str,
+    mod_id: &str,
+    mc_version: &str,
+    loader: Option<&str>,
+    kind: &str,
+) -> Result<(String, String), String> {
+    if cf_api_key.trim().is_empty() {
+        return Err("CurseForge API key not set in Settings".to_string());
+    }
+
+    let mut urls: Vec<String> = Vec::new();
+    if kind == "mod" {
+        let mut filtered = format!(
+            "{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=10&gameVersion={}",
+            urlencoding::encode(mc_version)
+        );
+        if let Some(lt) = curseforge_loader_type(loader) {
+            filtered.push_str(&format!("&modLoaderType={lt}"));
+        }
+        urls.push(filtered);
+    } else {
+        // For shaders & resource packs, try matching MC version first, then latest overall
+        urls.push(format!(
+            "{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=10&gameVersion={}",
+            urlencoding::encode(mc_version)
+        ));
+        urls.push(format!("{CURSEFORGE_API}/mods/{mod_id}/files?pageSize=10"));
+    }
+
+    for url in urls {
+        let resp = client
+            .get(&url)
+            .header("Accept", "application/json")
+            .header("x-api-key", cf_api_key.trim())
+            .send()
+            .await
+            .map_err(|e| format!("CurseForge request failed: {e}"))?;
+        if !resp.status().is_success() {
+            continue;
+        }
+        if let Ok(raw) = resp.json::<serde_json::Value>().await {
+            if let Some(arr) = raw["data"].as_array() {
+                for item in arr {
+                    if let (Some(fname), Some(dl)) = (
+                        item["fileName"].as_str(),
+                        item["downloadUrl"].as_str(),
+                    ) {
+                        return Ok((fname.to_string(), dl.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "No downloadable CurseForge file found for {mod_id} (MC {mc_version})"
+    ))
+}
+
+fn enable_resource_pack_in_options(instance_dir: &Path, filename: &str) {
+    let options_path = instance_dir.join("options.txt");
+    let token = format!("\"file/{filename}\"");
+    let raw = fs::read_to_string(&options_path).unwrap_or_default();
+    let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
+    let mut found = false;
+
+    for line in &mut lines {
+        if let Some(rest) = line.strip_prefix("resourcePacks:") {
+            found = true;
+            if rest.contains(&token) {
+                return;
+            }
+            let trimmed = rest.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                let inner = trimmed[1..trimmed.len() - 1].trim();
+                let updated = if inner.is_empty() {
+                    format!("resourcePacks:[\"vanilla\",{token}]")
+                } else {
+                    format!("resourcePacks:[{inner},{token}]")
+                };
+                *line = updated;
+            }
+        }
+    }
+
+    if !found {
+        lines.push(format!("resourcePacks:[\"vanilla\",{token}]"));
+    }
+    let _ = write_atomic(&options_path, (lines.join("\n") + "\n").as_bytes());
+}
+
 pub async fn sync_base_profile(
     app: &AppHandle,
     client: &Client,
     paths: &LauncherPaths,
+    cf_api_key: &str,
     include_optional_shaders: bool,
 ) -> Result<SyncReport, String> {
     let manifest: CuratedManifest = fetch_curated_manifest(client).await;
@@ -410,6 +504,7 @@ pub async fn sync_base_profile(
         save_profile(paths, &base_profile)?;
     }
 
+    let instance_dir = paths.instance_dir(BASE_PROFILE_ID);
     let mut installed = Vec::new();
     let mut skipped = Vec::new();
     let mut warnings = Vec::new();
@@ -439,39 +534,67 @@ pub async fn sync_base_profile(
             None
         };
 
-        match resolve_modrinth_version(
-            client,
-            &entry.project_id,
-            &base_profile.minecraft_version,
-            loader_param,
-        )
-        .await
-        {
-            Ok(ver) => {
-                if let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first()) {
-                    let category = match entry.kind.as_str() {
-                        "shader" => "shaderpacks",
-                        "resourcepack" => "resourcepacks",
-                        _ => "mods",
-                    };
-                    if category == "mods" {
-                        expected_mod_files.insert(file.filename.clone());
-                    }
-                    let dest_dir = category_dir(paths, BASE_PROFILE_ID, category)?;
-                    let dest_path = dest_dir.join(&file.filename);
-                    if dest_path.exists() {
-                        skipped.push(file.filename.clone());
-                    } else {
-                        match download_file(client, &file.url, &dest_path).await {
-                            Ok(_) => installed.push(file.filename.clone()),
-                            Err(e) => {
-                                if category == "mods" {
-                                    mod_warnings += 1;
-                                }
-                                warnings.push(format!("{}: {e}", entry.name));
+        let is_curseforge = entry.source.eq_ignore_ascii_case("curseforge")
+            || (!entry.project_id.is_empty()
+                && entry.project_id.chars().all(|c| c.is_ascii_digit()));
+
+        let resolved: Result<(String, String), String> = if is_curseforge {
+            resolve_curseforge_file_download(
+                client,
+                cf_api_key,
+                &entry.project_id,
+                &base_profile.minecraft_version,
+                loader_param,
+                &entry.kind,
+            )
+            .await
+        } else {
+            resolve_modrinth_version(
+                client,
+                &entry.project_id,
+                &base_profile.minecraft_version,
+                loader_param,
+            )
+            .await
+            .and_then(|ver| {
+                ver.files
+                    .iter()
+                    .find(|f| f.primary)
+                    .or_else(|| ver.files.first())
+                    .map(|f| (f.filename.clone(), f.url.clone()))
+                    .ok_or_else(|| format!("No downloadable file for {}", entry.name))
+            })
+        };
+
+        match resolved {
+            Ok((filename, dl_url)) => {
+                let category = match entry.kind.as_str() {
+                    "shader" => "shaderpacks",
+                    "resourcepack" => "resourcepacks",
+                    _ => "mods",
+                };
+                if category == "mods" {
+                    expected_mod_files.insert(filename.clone());
+                }
+                let dest_dir = category_dir(paths, BASE_PROFILE_ID, category)?;
+                let dest_path = dest_dir.join(&filename);
+                if dest_path.exists() {
+                    skipped.push(filename.clone());
+                } else {
+                    match download_file(client, &dl_url, &dest_path).await {
+                        Ok(_) => installed.push(filename.clone()),
+                        Err(e) => {
+                            if category == "mods" {
+                                mod_warnings += 1;
                             }
+                            warnings.push(format!("{}: {e}", entry.name));
+                            continue;
                         }
                     }
+                }
+                // Auto-enable required resource packs in options.txt so they load in-game immediately
+                if category == "resourcepacks" && entry.required {
+                    enable_resource_pack_in_options(&instance_dir, &filename);
                 }
             }
             Err(e) => {

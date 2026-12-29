@@ -253,7 +253,15 @@ async fn sync_base_profile(
     state: State<'_, AppState>,
     include_optional_shaders: bool,
 ) -> Result<SyncReport, String> {
-    mods::sync_base_profile(&app, &state.http, &state.paths, include_optional_shaders).await
+    let settings = state.paths.load_settings();
+    mods::sync_base_profile(
+        &app,
+        &state.http,
+        &state.paths,
+        &settings.curseforge_api_key,
+        include_optional_shaders,
+    )
+    .await
 }
 
 #[tauri::command]

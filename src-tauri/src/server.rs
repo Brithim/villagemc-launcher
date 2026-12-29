@@ -38,6 +38,8 @@ pub struct CuratedModEntry {
     pub kind: String, // "mod" | "shader" | "resourcepack"
     pub required: bool,
     pub description: String,
+    #[serde(default)]
+    pub source: String, // "modrinth" | "curseforge" (inferred if empty)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +76,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "Core hooks and APIs required by Fabric client mods.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "AANobbMI".to_string(),
@@ -82,6 +85,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "Modern rendering engine for massive FPS gains and smooth frame pacing.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "YL57xq9U".to_string(),
@@ -90,6 +94,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "High-performance shader loader built to work seamlessly with Sodium.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "gvQqBUqZ".to_string(),
@@ -98,6 +103,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "General-purpose game logic & tick optimization mod.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "uXXizFIs".to_string(),
@@ -106,6 +112,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "Reduces Minecraft memory usage dramatically.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "NNAgCjsB".to_string(),
@@ -114,6 +121,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "mod".to_string(),
                 required: true,
                 description: "Skips rendering hidden mobs and block entities behind walls.".to_string(),
+                source: "modrinth".to_string(),
             },
             CuratedModEntry {
                 project_id: "HVnmMxH1".to_string(),
@@ -122,6 +130,7 @@ pub fn bundled_curated_manifest() -> CuratedManifest {
                 kind: "shader".to_string(),
                 required: false,
                 description: "Cozy vanilla-faithful shader pack ready for Iris.".to_string(),
+                source: "modrinth".to_string(),
             },
         ],
     }

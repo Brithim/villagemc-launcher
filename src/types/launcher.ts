@@ -61,6 +61,7 @@ export interface CuratedModEntry {
   kind: "mod" | "shader" | "resourcepack" | string;
   required: boolean;
   description: string;
+  source?: "modrinth" | "curseforge" | string;
 }
 
 export interface CuratedManifest {
