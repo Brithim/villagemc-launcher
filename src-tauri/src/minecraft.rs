@@ -680,7 +680,7 @@ pub async fn launch_profile(
         natives_netty.to_string_lossy()
     ));
     jvm_args.push("-Dminecraft.launcher.brand=VillageMC".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=0.3.5".to_string());
+    jvm_args.push("-Dminecraft.launcher.version=0.3.6".to_string());
     jvm_args.extend(extra_loader_jvm_args);
     jvm_args.push("-cp".to_string());
     jvm_args.push(classpath);

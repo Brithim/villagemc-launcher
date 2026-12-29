@@ -64,6 +64,7 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
   const [modSource, setModSource] = useState<
     "all" | "modrinth" | "curseforge"
   >("all");
+  const [matchMcVersion, setMatchMcVersion] = useState(true);
   const [modHits, setModHits] = useState<ModrinthHit[]>([]);
   const [searchingMods, setSearchingMods] = useState(false);
 
@@ -97,7 +98,9 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
       const hits = await api.searchModrinth(
         modQuery,
         modKind,
-        modKind === "mod" ? manifest.minecraft_version : undefined,
+        modKind === "mod" && matchMcVersion
+          ? manifest.minecraft_version
+          : undefined,
         modKind === "mod" ? manifest.loader : undefined,
         modSource
       );
@@ -596,10 +599,21 @@ export const NetworkPage: React.FC<NetworkPageProps> = ({
                     type="text"
                     value={modQuery}
                     onChange={(e) => setModQuery(e.target.value)}
-                    placeholder="Search Modrinth & CurseForge to add to Base profile..."
+                    placeholder="Search Modrinth & CurseForge or paste a modrinth.com URL..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-xs text-white placeholder:text-slate-500"
                   />
                 </div>
+                {modKind === "mod" && (
+                  <label className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950/80 border border-white/10 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={matchMcVersion}
+                      onChange={(e) => setMatchMcVersion(e.target.checked)}
+                      className="accent-sky"
+                    />
+                    <span>{manifest.minecraft_version} only</span>
+                  </label>
+                )}
                 <button
                   type="submit"
                   disabled={searchingMods}

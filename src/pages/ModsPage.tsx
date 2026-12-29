@@ -49,6 +49,7 @@ export const ModsPage: React.FC<ModsPageProps> = ({
   const [sourceFilter, setSourceFilter] = useState<
     "all" | "modrinth" | "curseforge"
   >("all");
+  const [matchMcVersion, setMatchMcVersion] = useState(true);
   const [results, setResults] = useState<ModrinthHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -147,7 +148,9 @@ export const ModsPage: React.FC<ModsPageProps> = ({
       const hits = await api.searchModrinth(
         query,
         projectType,
-        projectType === "mod" ? activeProfile.minecraft_version : undefined,
+        projectType === "mod" && matchMcVersion
+          ? activeProfile.minecraft_version
+          : undefined,
         projectType === "mod" ? activeProfile.loader : undefined,
         sourceFilter
       );
@@ -454,18 +457,21 @@ export const ModsPage: React.FC<ModsPageProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`Search Modrinth & CurseForge ${
-                tab === "shaders"
-                  ? "shaders (e.g. Complementary, BSL)"
-                  : tab === "resourcepacks"
-                  ? "resource packs"
-                  : `mods for MC ${activeProfile?.minecraft_version || "26.4.1"} (${
-                      activeProfile?.loader || "fabric"
-                    })`
-              }...`}
+              placeholder={`Search Modrinth & CurseForge or paste a modrinth.com URL...`}
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950/75 border border-white/10 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cherry/50"
             />
           </div>
+          {tab === "browse" && (
+            <label className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950/75 border border-white/10 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={matchMcVersion}
+                onChange={(e) => setMatchMcVersion(e.target.checked)}
+                className="accent-cherry"
+              />
+              <span>{activeProfile?.minecraft_version || "26.4.1"} only</span>
+            </label>
+          )}
           <button
             type="submit"
             disabled={searching}

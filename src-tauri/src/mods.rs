@@ -144,6 +144,26 @@ pub fn modrinth_loader_str(loader: &ModLoader) -> &'static str {
     }
 }
 
+fn extract_modrinth_slug_from_url(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    for prefix in [
+        "https://modrinth.com/mod/",
+        "https://modrinth.com/shader/",
+        "https://modrinth.com/resourcepack/",
+        "https://modrinth.com/modpack/",
+        "https://modrinth.com/plugin/",
+        "http://modrinth.com/mod/",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            let slug = rest.split(['/', '?', '#']).next().unwrap_or("").trim();
+            if !slug.is_empty() {
+                return Some(slug.to_string());
+            }
+        }
+    }
+    None
+}
+
 pub async fn search_modrinth(
     client: &Client,
     query: &str,
@@ -151,6 +171,38 @@ pub async fn search_modrinth(
     mc_version: Option<&str>,
     loader: Option<&str>,
 ) -> Result<Vec<ModrinthHit>, String> {
+    // Support pasting a direct https://modrinth.com/... URL right into the search box
+    if let Some(slug) = extract_modrinth_slug_from_url(query) {
+        let proj_url = format!("{MODRINTH_API}/project/{}", urlencoding::encode(&slug));
+        if let Ok(resp) = client
+            .get(&proj_url)
+            .header("User-Agent", USER_AGENT)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    if let (Some(id), Some(title)) = (val["id"].as_str(), val["title"].as_str()) {
+                        return Ok(vec![ModrinthHit {
+                            project_id: id.to_string(),
+                            slug: val["slug"].as_str().unwrap_or(&slug).to_string(),
+                            title: title.to_string(),
+                            description: val["description"].as_str().unwrap_or("").to_string(),
+                            icon_url: val["icon_url"].as_str().map(|s| s.to_string()),
+                            downloads: val["downloads"].as_u64().unwrap_or(0),
+                            project_type: val["project_type"]
+                                .as_str()
+                                .unwrap_or(project_type)
+                                .to_string(),
+                            author: "Modrinth".to_string(),
+                            source: "modrinth".to_string(),
+                        }]);
+                    }
+                }
+            }
+        }
+    }
+
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{project_type}")]];
     if let Some(ver) = mc_version {
         if !ver.trim().is_empty() {
@@ -356,7 +408,27 @@ async fn resolve_modrinth_version(
         return Ok(v);
     }
 
-    // Fallback for shaders/resourcepacks if exact version tag isn't listed yet
+    // Fallback 1: If exact minor version (e.g. 26.4.1) has no tag yet, try same loader on any version in the same series (e.g. 26.4 or 26.3)
+    if let Some(l) = loader {
+        let fb_url = format!(
+            "{MODRINTH_API}/project/{project_id}/version?loaders={}",
+            urlencoding::encode(&format!("[\"{l}\"]"))
+        );
+        if let Ok(fb_resp) = client
+            .get(&fb_url)
+            .header("User-Agent", USER_AGENT)
+            .send()
+            .await
+        {
+            if let Ok(fb_versions) = fb_resp.json::<Vec<ModrinthVersion>>().await {
+                if let Some(v) = fb_versions.into_iter().next() {
+                    return Ok(v);
+                }
+            }
+        }
+    }
+
+    // Fallback 2: for shaders/resourcepacks if exact version tag isn't listed yet
     if loader == Some("iris") || loader.is_none() {
         let fallback_url = format!("{MODRINTH_API}/project/{project_id}/version");
         if let Ok(fb_resp) = client
